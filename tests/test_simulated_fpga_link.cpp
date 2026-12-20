@@ -1,6 +1,6 @@
 // =============================================================================
 // SYNWAVE - tests/test_simulated_fpga_link.cpp
-// Copyright (C) 2026 JuanenRac (Electro Hobby 3D)
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 #include "synwave/simulated_fpga_link.hpp"
