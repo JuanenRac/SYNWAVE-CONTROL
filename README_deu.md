@@ -62,7 +62,7 @@ Dienste erreichen Geräte nur darüber. Jeder Treiber hat ein simuliertes Gegens
 
 ## 🔧 Was heute vorhanden ist
 
-Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet und bei Reset oder fehlendem Lebenszeichen wieder verstummt, mit Tests.
+Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet, auf Anforderung stummgeschaltet werden kann, bei Reset oder fehlendem Lebenszeichen wieder verstummt und meldet, ob ihr Lebenszeichen aktiv ist. Ein Host-Zwilling des Senders (drei Leistungsstufen mit Latenz, Lebenszeichen, Verriegelung, Temperatursensor und einspeisbaren Fehlern) mit einem Überwacher, der ihn in konfigurierter Reihenfolge startet, stummschaltet und stoppt. Eine streng gelesene Konfigurationsdatei (unbekannte Schlüssel und widersprüchliche Grenzwerte werden abgelehnt) und deterministische Szenarien mit festem Seed. Nur Simulation, mit Tests.
 
 ## 📊 Projektstatus
 

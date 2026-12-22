@@ -62,7 +62,7 @@ Os serviços só chegam aos dispositivos através dele. Cada controlador tem um 
 
 ## 🔧 O que existe hoje
 
-Uma interface de dispositivo e uma ligação FPGA simulada que arranca silenciada e volta a silenciar ao reiniciar ou perder o sinal de vida, com testes.
+Uma interface de dispositivo e uma ligação FPGA simulada que arranca silenciada, pode ser silenciada a pedido, volta a silenciar ao reiniciar ou perder o sinal de vida e indica se esse sinal está ativo. Um gémeo no anfitrião do emissor (três andares de potência com latência, sinal de vida, interbloqueio, sensor de temperatura e falhas injetáveis) com um supervisor que o arranca, silencia e para por uma ordem configurada. Um ficheiro de configuração lido de forma estrita (chaves desconhecidas e limites incoerentes são recusados) e cenários deterministas com semente fixa. Apenas simulação, com testes.
 
 ## 📊 Estado do projeto
 

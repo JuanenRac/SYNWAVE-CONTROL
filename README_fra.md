@@ -62,7 +62,7 @@ Les services n'atteignent les périphériques que par lui. Chaque pilote a un é
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Une interface de périphérique et une liaison FPGA simulée qui démarre coupée et se recoupe à la réinitialisation ou à la perte du signal de vie, avec des tests.
+Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests.
 
 ## 📊 État du projet
 
