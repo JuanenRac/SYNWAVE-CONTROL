@@ -60,6 +60,14 @@ SYNWAVE ist ein Projekt für einen digitalen FM- (87-108 MHz) und DAB-Sender und
 
 Dienste erreichen Geräte nur darüber. Jeder Treiber hat ein simuliertes Gegenstück, weil die Hardware noch nicht existiert.
 
+### Host-Zwilling und Supervisor (nur Simulation)
+
+- `control_config.hpp` hält jeden abgestimmten Wert (Latenzen, Zeitlimits, Wiederholungen, Temperaturgrenzen, Stufenreihenfolgen, den Startwert) und liest ihn aus einer `Schlüssel = Wert`-Datei; `tests/control_defaults.cfg` ist die Referenzdatei. Ein unbekannter Schlüssel, ein fehlerhafter Wert oder widersprüchliche Grenzen werden abgelehnt.
+- `transmitter_twin.hpp` ist ein deterministischer Zwilling: drei Leistungsstufen (Versorgung, Erreger, Leistungsverstärker) mit Schaltlatenz, die FPGA-Verbindung, die das HF stummschaltet, ein Lebenszeichen, eine Verriegelung und ein Temperatursensor. Ein Prüfstand speist Fehler ein: Ausfall des Lebenszeichens, offene Verriegelung, Sensorausfall, hängender oder außerhalb des Bereichs liegender Messwert, Kühlungsausfall und Stufen, die nicht starten. Der Zwilling zählt jede außer der Reihe geschaltete Stufe, statt sie zu verbergen.
+- `supervisor.hpp` fährt die Stufen in der konfigurierten Reihenfolge hoch und herunter und hält das HF stumm, sobald etwas, worauf es sich stützt, in Zweifel steht. Ein nicht verfügbarer Messwert wird nie als Null gelesen.
+
+Von den Host-Tests abgedeckte Szenarien: Start, Sendeanforderung, HF-Sperre mit Hysterese, Verriegelung (laufend und beim Start), verlorene und kurz unterbrochene Telemetrie, Sensorausfall (kurz und lang), hängender und außerhalb des Bereichs liegender Sensor, Kühlungsausfall, Startwiederholungen und ihre Grenze, eine Stufe langsamer als ihr Zeitlimit, die Reihenfolge des Stopps, abgelehnte Starts und Wiederholbarkeit aus einem Startwert. Nichts davon ist auf Hardware gelaufen.
+
 ## 🔧 Was heute vorhanden ist
 
 Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet, auf Anforderung stummgeschaltet werden kann, bei Reset oder fehlendem Lebenszeichen wieder verstummt und meldet, ob ihr Lebenszeichen aktiv ist. Ein Host-Zwilling des Senders (drei Leistungsstufen mit Latenz, Lebenszeichen, Verriegelung, Temperatursensor und einspeisbaren Fehlern) mit einem Überwacher, der ihn in konfigurierter Reihenfolge startet, stummschaltet und stoppt. Eine streng gelesene Konfigurationsdatei (unbekannte Schlüssel und widersprüchliche Grenzwerte werden abgelehnt) und deterministische Szenarien mit festem Seed. Nur Simulation, mit Tests.

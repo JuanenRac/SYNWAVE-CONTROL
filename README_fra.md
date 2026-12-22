@@ -60,6 +60,14 @@ SYNWAVE est un projet d'émetteur-excitateur numérique FM (87-108 MHz) et DAB (
 
 Les services n'atteignent les périphériques que par lui. Chaque pilote a un équivalent simulé, car le matériel n'existe pas encore.
 
+### Jumeau sur machine hôte et superviseur (simulation seulement)
+
+- `control_config.hpp` contient chaque valeur réglée (latences, délais, essais, limites de température, ordres des étages, la graine) et la lit dans un fichier `clé = valeur` ; `tests/control_defaults.cfg` est le fichier de référence. Une clé inconnue, une valeur erronée ou des limites incohérentes sont refusées.
+- `transmitter_twin.hpp` est un jumeau déterministe : trois étages de puissance (alimentation, exciteur, amplificateur de puissance) avec latence de commutation, la liaison FPGA qui coupe la RF, un signal de vie, un verrouillage et un capteur de température. Un banc injecte des défauts : perte du signal de vie, verrouillage ouvert, perte du capteur, lecture bloquée ou hors plage, panne de refroidissement et étages qui ne démarrent pas. Le jumeau compte tout étage commuté dans le désordre au lieu de le cacher.
+- `supervisor.hpp` monte et descend les étages dans l'ordre configuré et garde la RF coupée dès que quelque chose dont elle dépend est incertain. Une lecture indisponible n'est jamais lue comme un zéro.
+
+Scénarios couverts par les tests sur machine hôte : démarrage, demande d'émission, inhibition RF avec hystérésis, verrouillage (en marche et au démarrage), télémétrie perdue et brièvement interrompue, perte du capteur (courte et longue), capteur bloqué et hors plage, panne de refroidissement, essais de démarrage et leur limite, un étage plus lent que son délai, l'ordre de l'arrêt, démarrages refusés et répétabilité à partir d'une graine. Rien de tout cela n'a tourné sur du matériel.
+
 ## 🔧 Ce qui existe aujourd'hui
 
 Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests.

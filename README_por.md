@@ -60,6 +60,14 @@ O SYNWAVE é um projeto de emissor e excitador digital FM (87-108 MHz) e DAB (17
 
 Os serviços só chegam aos dispositivos através dele. Cada controlador tem um substituto simulado, porque o hardware ainda não existe.
 
+### Gémeo no computador anfitrião e supervisor (apenas simulação)
+
+- `control_config.hpp` guarda todos os valores ajustados (latências, tempos limite, repetições, limites de temperatura, ordens das etapas, a semente) e lê-os de um ficheiro `chave = valor`; `tests/control_defaults.cfg` é o ficheiro de referência. Uma chave desconhecida, um valor errado ou limites incoerentes são recusados.
+- `transmitter_twin.hpp` é um gémeo determinista: três etapas de potência (alimentação, excitador, amplificador de potência) com latência de comutação, a ligação FPGA que silencia a RF, um sinal de vida, um intertravamento e um sensor de temperatura. Uma bancada injeta falhas: perda do sinal de vida, intertravamento aberto, queda do sensor, leitura bloqueada ou fora de gama, falha de arrefecimento e etapas que não arrancam. O gémeo conta qualquer etapa comutada fora de ordem em vez de a esconder.
+- `supervisor.hpp` arranca e pára as etapas pela ordem configurada e mantém a RF silenciada sempre que algo de que depende esteja em dúvida. Uma leitura indisponível nunca é lida como zero.
+
+Cenários cobertos pelos testes no computador anfitrião: arranque, pedido de emissão, inibição de RF com histerese, intertravamento (em marcha e a arrancar), telemetria perdida e brevemente interrompida, queda do sensor (curta e longa), sensor bloqueado e fora de gama, falha de arrefecimento, repetições de arranque e o seu limite, uma etapa mais lenta que o seu tempo limite, a ordem da paragem, arranques recusados e repetibilidade a partir de uma semente. Nada disto correu em hardware.
+
 ## 🔧 O que existe hoje
 
 Uma interface de dispositivo e uma ligação FPGA simulada que arranca silenciada, pode ser silenciada a pedido, volta a silenciar ao reiniciar ou perder o sinal de vida e indica se esse sinal está ativo. Um gémeo no anfitrião do emissor (três andares de potência com latência, sinal de vida, interbloqueio, sensor de temperatura e falhas injetáveis) com um supervisor que o arranca, silencia e para por uma ordem configurada. Um ficheiro de configuração lido de forma estrita (chaves desconhecidas e limites incoerentes são recusados) e cenários deterministas com semente fixa. Apenas simulação, com testes.

@@ -60,6 +60,14 @@ SYNWAVE es un proyecto de transmisor y excitador digital FM (87-108 MHz) y DAB (
 
 Los servicios llegan a los dispositivos solo a través de este repositorio. Cada controlador tiene un sustituto simulado, porque el hardware todavía no existe.
 
+### Gemelo en el equipo anfitrión y supervisor (solo simulación)
+
+- `control_config.hpp` guarda cada valor ajustable (latencias, tiempos de espera, reintentos, límites de temperatura, orden de las etapas, la semilla) y lo lee de un fichero `clave = valor`; `tests/control_defaults.cfg` es el fichero de referencia. Una clave desconocida, un valor erróneo o unos límites incoherentes se rechazan.
+- `transmitter_twin.hpp` es un gemelo determinista: tres etapas de potencia (alimentación, excitador, amplificador de potencia) con latencia de conmutación, el enlace FPGA que silencia la RF, un latido, un enclavamiento y un sensor de temperatura. Un banco inyecta fallos: pérdida del latido, enclavamiento abierto, caída del sensor, lectura bloqueada o fuera de rango, fallo de refrigeración y etapas que no arrancan. El gemelo cuenta cualquier etapa conmutada fuera de orden en vez de ocultarla.
+- `supervisor.hpp` arranca y para las etapas en el orden configurado y mantiene la RF silenciada siempre que algo de lo que depende esté en duda. Una lectura no disponible nunca se toma como un cero.
+
+Escenarios cubiertos por las pruebas en el equipo anfitrión: arranque, petición de emisión, inhibición de RF con histéresis, enclavamiento (en marcha y durante el arranque), telemetría perdida y brevemente interrumpida, caída del sensor (corta y larga), sensor bloqueado y fuera de rango, fallo de refrigeración, reintentos de arranque y su límite, una etapa más lenta que su tiempo de espera, el orden de la parada, arranques rechazados y repetibilidad a partir de una semilla. Nada de esto se ha ejecutado en hardware.
+
 ## 🔧 Qué hay hoy
 
 Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas.
