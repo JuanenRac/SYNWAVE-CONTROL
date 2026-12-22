@@ -1,0 +1,261 @@
+// =============================================================================
+// SYNWAVE - include/synwave/supervisor.hpp
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "synwave/control_config.hpp"
+#include "synwave/transmitter_twin.hpp"
+
+namespace synwave::control {
+
+enum class State { Off, Starting, Ready, OnAir, ShuttingDown, Faulted };
+
+enum class Fault { None, Interlock, TelemetryLost, SensorFault, OverTemperature, StageFailure };
+
+// Brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in
+// doubt: an open interlock, a silent heartbeat, a sensor that is missing, stuck or out of range, or a temperature that
+// is too high. Every limit comes from the Config. It talks to the hardware only through the twin's interface.
+class Supervisor {
+public:
+    Supervisor(const Config& config, TransmitterTwin& twin)
+        : config_(config), twin_(twin), last_heartbeat_(twin.heartbeat_counter()) {}
+
+    State state() const { return state_; }
+    Fault fault() const { return fault_; }
+    bool rf_inhibited() const { return inhibited_; }
+    int retries_used() const { return retries_; }
+    int inhibit_count() const { return inhibit_count_; }
+
+    // Refused unless the transmitter is off, free of a latched fault, the interlock is closed and the telemetry alive.
+    bool request_start() {
+        if (state_ != State::Off || !twin_.interlock_closed() || silent_ > 0) {
+            return false;
+        }
+        state_ = State::Starting;
+        index_ = 0;
+        attempts_ = 0;
+        retries_ = 0;
+        phase_ = Phase::Command;
+        return true;
+    }
+
+    // Only from Ready, with a usable reading below the inhibit limit and a link that agrees.
+    bool request_on_air() {
+        if (state_ != State::Ready || !usable_ || reading_.celsius >= config_.temp_inhibit_c) {
+            return false;
+        }
+        if (!twin_.request_unmute()) {
+            return false;
+        }
+        state_ = State::OnAir;
+        return true;
+    }
+
+    // Mute first, then switch the stages off in the configured order.
+    void request_stop() {
+        if (state_ == State::Starting || state_ == State::Ready || state_ == State::OnAir) {
+            twin_.mute();
+            inhibited_ = false;
+            begin_shutdown();
+        }
+    }
+
+    // A latched fault is cleared only when its cause is gone: interlock closed, heartbeat alive, sensor usable and cool.
+    bool clear_fault() {
+        if (state_ != State::Faulted) {
+            return false;
+        }
+        if (!twin_.interlock_closed() || silent_ > 0 || !usable_ || same_ >= config_.sensor_stuck_ticks ||
+            reading_.celsius > config_.temp_release_c) {
+            return false;
+        }
+        const bool up = twin_.stage_on(Stage::Psu) && twin_.stage_on(Stage::Exciter) && twin_.stage_on(Stage::Pa);
+        fault_ = Fault::None;
+        state_ = up ? State::Ready : State::Off;
+        return true;
+    }
+
+    // One supervision step, after the twin advanced.
+    void step() {
+        observe();
+        switch (state_) {
+            case State::Starting:
+            case State::Ready:
+            case State::OnAir:
+                if (supervise()) {
+                    break;
+                }
+                if (state_ == State::Starting) {
+                    advance_start();
+                } else if (state_ == State::OnAir) {
+                    manage_inhibit();
+                }
+                break;
+            case State::ShuttingDown:
+                advance_shutdown();
+                break;
+            case State::Off:
+            case State::Faulted:
+                break;
+        }
+    }
+
+private:
+    enum class Phase { Command, Wait, Backoff };
+
+    void observe() {
+        const std::uint32_t heartbeat = twin_.heartbeat_counter();
+        if (heartbeat != last_heartbeat_) {
+            last_heartbeat_ = heartbeat;
+            silent_ = 0;
+        } else {
+            ++silent_;
+        }
+        reading_ = twin_.temperature();
+        usable_ = reading_.valid && reading_.celsius >= config_.sensor_min_c && reading_.celsius <= config_.sensor_max_c;
+        bad_ = usable_ ? 0 : bad_ + 1;
+        same_ = (reading_.valid && have_last_ && reading_.celsius == last_value_) ? same_ + 1 : 0;
+        have_last_ = reading_.valid;
+        last_value_ = reading_.celsius;
+    }
+
+    // True when a fault was raised.
+    bool supervise() {
+        const bool pa_up = twin_.stage_on(Stage::Pa);
+        if (!twin_.interlock_closed()) {
+            raise(Fault::Interlock, true);
+            return true;
+        }
+        if (silent_ >= config_.heartbeat_timeout_ticks) {
+            raise(Fault::TelemetryLost, state_ == State::Starting);
+            return true;
+        }
+        if (pa_up && (bad_ >= config_.sensor_stale_ticks || same_ >= config_.sensor_stuck_ticks)) {
+            raise(Fault::SensorFault, true);
+            return true;
+        }
+        if (pa_up && usable_ && reading_.celsius >= config_.temp_trip_c) {
+            raise(Fault::OverTemperature, true);
+            return true;
+        }
+        return false;
+    }
+
+    void raise(Fault fault, bool shutdown) {
+        fault_ = fault;
+        inhibited_ = false;
+        twin_.mute();
+        if (shutdown) {
+            begin_shutdown();
+        } else {
+            state_ = State::Faulted;
+        }
+    }
+
+    void begin_shutdown() {
+        state_ = State::ShuttingDown;
+        shutdown_index_ = 0;
+    }
+
+    void advance_shutdown() {
+        while (shutdown_index_ < config_.shutdown_order.size()) {
+            const Stage stage = config_.shutdown_order[shutdown_index_];
+            if (twin_.stage_busy(stage)) {
+                return;
+            }
+            if (twin_.stage_on(stage)) {
+                twin_.command_stage(stage, false);
+                return;
+            }
+            ++shutdown_index_;
+        }
+        state_ = fault_ == Fault::None ? State::Off : State::Faulted;
+    }
+
+    void advance_start() {
+        if (index_ >= config_.startup_order.size()) {
+            state_ = State::Ready;
+            return;
+        }
+        const Stage stage = config_.startup_order[index_];
+        switch (phase_) {
+            case Phase::Command:
+                twin_.command_stage(stage, true);
+                waited_ = 0;
+                phase_ = Phase::Wait;
+                break;
+            case Phase::Wait:
+                ++waited_;
+                if (twin_.stage_on(stage)) {
+                    ++index_;
+                    attempts_ = 0;
+                    phase_ = Phase::Command;
+                    if (index_ >= config_.startup_order.size()) {
+                        state_ = State::Ready;
+                    }
+                } else if (twin_.stage_failed(stage) || waited_ >= config_.stage_timeout_ticks) {
+                    if (attempts_ < config_.max_start_retries) {
+                        ++attempts_;
+                        ++retries_;
+                        backoff_ = config_.retry_backoff_ticks;
+                        phase_ = Phase::Backoff;
+                    } else {
+                        raise(Fault::StageFailure, true);
+                    }
+                }
+                break;
+            case Phase::Backoff:
+                if (--backoff_ <= 0) {
+                    phase_ = Phase::Command;
+                }
+                break;
+        }
+    }
+
+    // Mute when the temperature is high or the reading is in doubt; release only with margin (hysteresis). A mute the
+    // link made on its own (a short heartbeat gap) is treated the same way, so the RF returns only through a request.
+    void manage_inhibit() {
+        const bool hot = usable_ && reading_.celsius >= config_.temp_inhibit_c;
+        if (!inhibited_) {
+            if (!usable_ || hot || twin_.muted()) {
+                inhibited_ = true;
+                ++inhibit_count_;
+                twin_.mute();
+            }
+        } else if (usable_ && reading_.celsius <= config_.temp_release_c) {
+            if (twin_.request_unmute()) {
+                inhibited_ = false;
+            }
+        }
+    }
+
+    Config config_;
+    TransmitterTwin& twin_;
+    State state_ = State::Off;
+    Fault fault_ = Fault::None;
+    Phase phase_ = Phase::Command;
+    Reading reading_{};
+    std::uint32_t last_heartbeat_;
+    double last_value_ = 0.0;
+    bool have_last_ = false;
+    bool usable_ = false;
+    bool inhibited_ = false;
+    std::size_t index_ = 0;
+    std::size_t shutdown_index_ = 0;
+    int silent_ = 0;
+    int bad_ = 0;
+    int same_ = 0;
+    int attempts_ = 0;
+    int waited_ = 0;
+    int backoff_ = 0;
+    int retries_ = 0;
+    int inhibit_count_ = 0;
+};
+
+}  // namespace synwave::control

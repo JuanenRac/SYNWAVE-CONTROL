@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) and a supervisor that starts, mutes and stops it in a configured order; simulation only.
+- Configuration file for the twin and the supervisor (latencies, timeouts, retries, temperature limits, stage orders, seed) with a strict reader that refuses unknown keys and inconsistent limits.
+- Deterministic host scenarios with a fixed seed: start, RF inhibit with hysteresis, interlocks, lost and interrupted telemetry, sensor faults, start retries, stop order and repeatability.
+- The simulated FPGA link can be muted by request and reports whether its heartbeat is alive.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.

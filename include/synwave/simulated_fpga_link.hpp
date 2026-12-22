@@ -27,6 +27,11 @@ public:
 
     void heartbeat() { alive_ = true; }
 
+    bool alive() const { return alive_; }
+
+    // The supervisor asks for silence; it stays until a new, successful request_unmute().
+    void mute() { muted_ = true; }
+
     void heartbeat_lost() {
         alive_ = false;
         muted_ = true;
