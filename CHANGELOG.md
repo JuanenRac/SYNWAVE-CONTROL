@@ -11,6 +11,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- External reference rule and holdover (`holdover.hpp`): a DAB or single-frequency profile is not given the RF without a valid reference; after a loss the time and the frequency error are counted and kept across restarts (30 days FM, 7 days DAB, configurable), and past a limit the supervisor goes back to `Ready`, muted, until a new order. An unreadable record counts as exhausted. See `docs/REFERENCE_HOLDOVER.md`. Simulation only.
+- Resume gate (`resume_gate.hpp`): says whether a resume after a mains cut would be allowed; off by default, refused by a "local only" lock that is set or unreadable and by more than three resumes in an hour. It gives no RF back: nothing is wired to it.
 - Silence confirmed by three readings (`mute_feedback.hpp`): the mute order held by the FPGA, the permission chain and the RF detector. With the feedback attached, a mute order not confirmed within `mute_confirm_ticks` latches `RF_MUTE_FEEDBACK_MISMATCH` and stops the transmitter, the RF is not given without a confirmed silence, and a mute is answered as completed only when the three agree. See `docs/SILENCE_CONFIRMATION.md`. Simulation only.
 - Read-only check of the control register bank SWCTRL ABI 0.1 (`swctrl_client.hpp`): an unknown identity or ABI version, a failed read or anything other than disarmed and muted is refused. Tested against a host table of registers.
 - A mute order for the supervisor (`request_mute()`): it takes the RF off in any state, leaves the power stages as they are and never enables the RF; from on air it goes back to `Ready`, muted, until a new `request_on_air()`. It reports whether the mute is confirmed.

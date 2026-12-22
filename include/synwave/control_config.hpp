@@ -59,6 +59,13 @@ struct Config {
     int heartbeat_timeout_ticks = 3;
     // How long a mute order may stay unconfirmed by the mute feedback before the mismatch is latched.
     int mute_confirm_ticks = 3;
+    // Holdover without the external reference (holdover.hpp) and the resume limit (resume_gate.hpp).
+    int holdover_fm_days = 30;
+    int holdover_dab_days = 7;
+    int holdover_recover_s = 600;
+    double freq_limit_fm_hz = 300.0;
+    double freq_limit_dab_hz = 10.0;
+    int resume_max_per_hour = 3;
     int sensor_stale_ticks = 3;
     int sensor_stuck_ticks = 8;
     double temp_inhibit_c = 70.0;
@@ -194,6 +201,10 @@ inline const IntKey kIntKeys[] = {
     {"retry_backoff_ticks", &Config::retry_backoff_ticks, 1},
     {"heartbeat_timeout_ticks", &Config::heartbeat_timeout_ticks, 1},
     {"mute_confirm_ticks", &Config::mute_confirm_ticks, 1},
+    {"holdover_fm_days", &Config::holdover_fm_days, 1},
+    {"holdover_dab_days", &Config::holdover_dab_days, 1},
+    {"holdover_recover_s", &Config::holdover_recover_s, 1},
+    {"resume_max_per_hour", &Config::resume_max_per_hour, 0},
     {"sensor_stale_ticks", &Config::sensor_stale_ticks, 1},
     {"sensor_stuck_ticks", &Config::sensor_stuck_ticks, 2},
 };
@@ -209,6 +220,8 @@ inline const DoubleKey kDoubleKeys[] = {
     {"temp_trip_c", &Config::temp_trip_c},
     {"sensor_min_c", &Config::sensor_min_c},
     {"sensor_max_c", &Config::sensor_max_c},
+    {"freq_limit_fm_hz", &Config::freq_limit_fm_hz},
+    {"freq_limit_dab_hz", &Config::freq_limit_dab_hz},
 };
 
 }  // namespace detail
@@ -293,6 +306,10 @@ inline bool parse_config(std::string_view text, Config& config, std::string& err
     }
     if (!(candidate.sensor_min_c < candidate.ambient_c && candidate.temp_trip_c < candidate.sensor_max_c)) {
         error = "the sensor range must contain the ambient and the trip temperature";
+        return false;
+    }
+    if (!(candidate.freq_limit_fm_hz > 0.0 && candidate.freq_limit_dab_hz > 0.0)) {
+        error = "the frequency limits must be above zero";
         return false;
     }
     config = candidate;

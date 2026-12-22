@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "synwave/control_config.hpp"
+#include "synwave/holdover.hpp"
 #include "synwave/mute_feedback.hpp"
 #include "synwave/transmitter_twin.hpp"
 
@@ -37,6 +38,23 @@ public:
     // only given while they confirm the silence that precedes it. The registers must outlive the supervisor.
     void attach_mute_feedback(StatusRegisters& registers) { feedback_ = &registers; }
 
+    // With an account attached, a new order needs what it allows for the profile, and a transmission past its holdover
+    // limit goes back to Ready, muted, without a latched fault. Without one, a profile that needs a reference is never
+    // given the RF. The account must outlive the supervisor.
+    void attach_holdover(const HoldoverAccount& account) { holdover_ = &account; }
+
+    // Only while off or ready: changing the profile on air means stopping and ordering the RF again.
+    bool set_profile(const Profile& profile) {
+        if (state_ != State::Off && state_ != State::Ready) {
+            return false;
+        }
+        profile_ = profile;
+        return true;
+    }
+
+    // True from a stop by the holdover limit until a new order is accepted.
+    bool stopped_by_holdover() const { return holdover_stop_; }
+
     State state() const { return state_; }
     Fault fault() const { return fault_; }
     // True from an automatic inhibit until a new request for the RF is accepted, a stop or a fault.
@@ -62,6 +80,7 @@ public:
     // temperature that limit holds even across a stop, a new start or a cleared fault.
     bool request_on_air() {
         if (state_ != State::Ready || silent_ > 0 || !usable_ || !silence_confirmed_by_feedback() ||
+            !reference_allows_an_order() ||
             reading_.celsius >= config_.temp_inhibit_c ||
             ((inhibited_ || overheated_) && reading_.celsius > config_.temp_release_c)) {
             return false;
@@ -71,6 +90,7 @@ public:
         }
         inhibited_ = false;
         overheated_ = false;
+        holdover_stop_ = false;
         state_ = State::OnAir;
         return true;
     }
@@ -128,6 +148,7 @@ public:
                     advance_start();
                 } else if (state_ == State::OnAir) {
                     manage_inhibit();
+                    manage_holdover();
                 }
                 break;
             case State::ShuttingDown:
@@ -142,6 +163,18 @@ public:
 
 private:
     enum class Phase { Command, Wait, Backoff };
+
+    bool reference_allows_an_order() const {
+        return holdover_ == nullptr ? !profile_.needs_reference() : holdover_->may_arm(profile_);
+    }
+
+    void manage_holdover() {
+        if (holdover_ != nullptr && holdover_->must_stop(profile_)) {
+            twin_.mute();
+            holdover_stop_ = true;
+            state_ = State::Ready;
+        }
+    }
 
     // True without attached feedback: the link is then the only reading there is.
     bool silence_confirmed_by_feedback() const {
@@ -294,6 +327,9 @@ private:
     TransmitterTwin& twin_;
     StatusRegisters* feedback_ = nullptr;
     int unconfirmed_ = 0;
+    const HoldoverAccount* holdover_ = nullptr;
+    Profile profile_{};
+    bool holdover_stop_ = false;
     State state_ = State::Off;
     Fault fault_ = Fault::None;
     Phase phase_ = Phase::Command;
