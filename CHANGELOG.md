@@ -10,6 +10,7 @@ All notable changes to this project are documented here.
 - Configuration file for the twin and the supervisor (latencies, timeouts, retries, temperature limits, stage orders, seed) with a strict reader that refuses unknown keys and inconsistent limits.
 - Deterministic host scenarios with a fixed seed: start, RF inhibit with hysteresis, interlocks, lost and interrupted telemetry, sensor faults, start retries, stop order and repeatability.
 - The simulated FPGA link can be muted by request and reports whether its heartbeat is alive.
+- `tests/test_control_limits.cpp`, run by `ctest`: edges of every configuration key and of the temperature order, broken and oversized configuration text, requests made in the wrong state, retries at their limit, and a seeded run with random faults that checks the RF is never on outside the on-air state and the stage order is never broken. No production code changed.
 
 ### Changed
 

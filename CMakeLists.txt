@@ -21,7 +21,7 @@ add_test(NAME test_simulated_fpga_link COMMAND test_simulated_fpga_link)
 
 # The twin, the supervisor and the scenarios read their numbers from this file.
 set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_defaults.cfg")
-foreach(name test_control_config test_control_scenarios)
+foreach(name test_control_config test_control_scenarios test_control_limits)
   add_executable(${name} tests/${name}.cpp)
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   target_compile_definitions(${name} PRIVATE SYNWAVE_DEFAULTS_CFG="${SYNWAVE_DEFAULTS_CFG_PATH}")
