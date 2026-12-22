@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and, after such an inhibit, the temperature at or below the release limit. After a mute or a trip for temperature the release limit also holds across a stop and a new start. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
+
+
+### Added
+
+- A mute order for the supervisor (`request_mute()`): it takes the RF off in any state, leaves the power stages as they are and never enables the RF; from on air it goes back to `Ready`, muted, until a new `request_on_air()`. It reports whether the mute is confirmed.
+- A local (Unix domain) socket on Linux that takes that order, one JSON line in each direction and one connection for each order. No socket exists unless `supervisor_socket` is set in the configuration; it is owner only (`0600`) unless `supervisor_socket_mode = 0660`. It answers `completed` only when the link reads muted with a live heartbeat, `accepted` when it cannot be confirmed, `failed` when the RF does not read muted and `rejected` for anything else. It is a component to be polled by the process that runs the supervisor; no such program is provided yet. Tested only against the simulated twin.
+- Software side of the external reference: the FPGA registers `MUTE_FEEDBACK`, `REF_STATUS` and `REF_ERROR` are read, and the telemetry `CLOCK_REF_ERROR`, `RF_MUTE_FB`, `RF_CHAIN_STATE` and `CLOCK_OCXO_TUNE` is built from them and from the tuning converter. A reading that is not valid carries no value.
+- Slow OCXO discipline (jump rejection, filter, limited steps, acquisition before the first change) with its own strict configuration file. It is off by default and cannot be enabled until every value is given, because the oscillator and the converter are not chosen. The trim is left where it is without a valid measurement.
+- Host twin of the registers, the converter and the oscillator, and `tests/test_ocxo_discipline.cpp`; simulation only.
+
+## [0.0.2] - First release
+
 ### Added
 
 - Host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) and a supervisor that starts, mutes and stops it in a configured order; simulation only.
@@ -14,7 +29,6 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
-- The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and, after such an inhibit, the temperature at or below the release limit. After a mute or a trip for temperature the release limit also holds across a stop and a new start. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
 - The configuration reader no longer accepts values that were silently altered or unsafe: an integer outside the `int` range (it was truncated), a decimal that is `nan`, `inf`, hexadecimal or too large for a double, a `seed` that is negative or above 4294967295 (it wrapped around) and an order list with a trailing comma. Each is refused with the existing "bad value" error and leaves the configuration untouched; the reference file and plain decimal values are still read. Regression tests in `tests/test_control_config_hardening.cpp`, run by `ctest`.
 
 ### Changed
@@ -24,6 +38,10 @@ All notable changes to this project are documented here.
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.
 - README (eight languages): SYNWAVE-UPDATER added to the related repositories.
 - The workflows use the newer pinned versions of the actions they call.
+
+### Known limitations
+
+- The supervisor removes a mute on its own, with no new request from the operator: while on air, after a heartbeat gap shorter than the telemetry timeout, after a brief unusable temperature reading or after a temperature inhibit, it unmutes the RF as soon as the link accepts it and the temperature reading is usable and at or below the release limit.
 
 ## [0.0.1]
 

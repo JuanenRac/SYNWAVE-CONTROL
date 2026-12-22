@@ -4,7 +4,7 @@
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
-project(synwave_control VERSION 0.0.1 LANGUAGES CXX)
+project(synwave_control VERSION 0.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,9 +21,23 @@ add_test(NAME test_simulated_fpga_link COMMAND test_simulated_fpga_link)
 
 # The twin, the supervisor and the scenarios read their numbers from this file.
 set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_defaults.cfg")
-foreach(name test_control_config test_control_scenarios test_control_limits test_control_config_hardening)
+set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_control_limits test_control_config_hardening
+    test_supervisor_mute)
+# The local socket of the supervisor exists only on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
+endif()
+foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
   add_executable(${name} tests/${name}.cpp)
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   target_compile_definitions(${name} PRIVATE SYNWAVE_DEFAULTS_CFG="${SYNWAVE_DEFAULTS_CFG_PATH}")
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# The OCXO discipline and its telemetry, against the host twin. discipline_defaults.cfg is the shipped file (loop off).
+add_executable(test_ocxo_discipline tests/test_ocxo_discipline.cpp)
+target_include_directories(test_ocxo_discipline PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_compile_definitions(test_ocxo_discipline PRIVATE
+  SYNWAVE_BENCH_CFG="${CMAKE_CURRENT_SOURCE_DIR}/tests/discipline_bench.cfg"
+  SYNWAVE_SHIPPED_CFG="${CMAKE_CURRENT_SOURCE_DIR}/tests/discipline_defaults.cfg")
+add_test(NAME test_ocxo_discipline COMMAND test_ocxo_discipline)

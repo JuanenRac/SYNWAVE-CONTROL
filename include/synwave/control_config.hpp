@@ -67,6 +67,12 @@ struct Config {
     std::vector<Stage> startup_order{Stage::Psu, Stage::Exciter, Stage::Pa};
     std::vector<Stage> shutdown_order{Stage::Pa, Stage::Exciter, Stage::Psu};
 
+    // Local socket that takes the mute order (supervisor_socket_linux.hpp). Empty: no socket is created. The mode says
+    // who may connect (0600 owner only, 0660 owner and group); the timeout bounds the wait for one request line.
+    std::string supervisor_socket;
+    int supervisor_socket_mode = 0600;
+    int supervisor_socket_timeout_ms = 100;
+
     bool operator==(const Config&) const = default;
 };
 
@@ -237,6 +243,21 @@ inline bool parse_config(std::string_view text, Config& config, std::string& err
         } else if (key == "shutdown_order") {
             known = true;
             ok = detail::to_order(value, candidate.shutdown_order);
+        } else if (key == "supervisor_socket") {
+            known = true;
+            // An absolute path that fits a Unix socket address.
+            ok = value.size() > 1 && value.size() <= 100 && value.front() == '/';
+            candidate.supervisor_socket = value;
+        } else if (key == "supervisor_socket_mode") {
+            known = true;
+            ok = value == "0600" || value == "0660";
+            candidate.supervisor_socket_mode = value == "0660" ? 0660 : 0600;
+        } else if (key == "supervisor_socket_timeout_ms") {
+            known = true;
+            // Below the 500 ms a client waits by default; supervision does not run while a request is read.
+            int parsed = 0;
+            ok = detail::to_int(value, parsed) && parsed >= 10 && parsed <= 450;
+            candidate.supervisor_socket_timeout_ms = parsed;
         }
         for (const detail::IntKey& entry : detail::kIntKeys) {
             if (key == entry.name) {

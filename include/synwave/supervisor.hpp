@@ -18,6 +18,10 @@ enum class State { Off, Starting, Ready, OnAir, ShuttingDown, Faulted };
 
 enum class Fault { None, Interlock, TelemetryLost, SensorFault, OverTemperature, StageFailure };
 
+// What a mute order achieved: the link reads muted, it reads muted but its heartbeat is silent so the reading cannot be
+// trusted, or it does not read muted.
+enum class MuteResult { Confirmed, Unconfirmed, NotMuted };
+
 // Brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in
 // doubt: an open interlock, a silent heartbeat, a sensor that is missing, stuck or out of range, or a temperature that
 // is too high. It never asks for the RF on its own: only request_on_air() does. Every limit comes from the Config. It talks to the hardware only through the twin's interface.
@@ -70,6 +74,20 @@ public:
             inhibited_ = false;
             begin_shutdown();
         }
+    }
+
+    // Takes the RF off, in any state, and never puts it back: from OnAir it returns to Ready, muted, until a new
+    // request_on_air(). The stages stay as they are (request_stop() switches them off). Asking twice is harmless.
+    MuteResult request_mute() {
+        twin_.mute();
+        if (state_ == State::OnAir) {
+            state_ = State::Ready;
+            inhibited_ = false;
+        }
+        if (!twin_.muted()) {
+            return MuteResult::NotMuted;
+        }
+        return silent_ > 0 ? MuteResult::Unconfirmed : MuteResult::Confirmed;
     }
 
     // A latched fault is cleared only when its cause is gone: interlock closed, heartbeat alive, sensor usable and cool.
