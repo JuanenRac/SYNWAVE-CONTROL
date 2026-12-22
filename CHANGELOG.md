@@ -17,6 +17,10 @@ All notable changes to this project are documented here.
 - Slow OCXO discipline (jump rejection, filter, limited steps, acquisition before the first change) with its own strict configuration file. It is off by default and cannot be enabled until every value is given, because the oscillator and the converter are not chosen. The trim is left where it is without a valid measurement.
 - Host twin of the registers, the converter and the oscillator, and `tests/test_ocxo_discipline.cpp`; simulation only.
 
+### Changed
+
+- README (eight languages) and architecture page brought up to date from the shared sources: no automatic unmute, the mute order and the reference oscillator discipline, off by default.
+
 ## [0.0.2] - First release
 
 ### Added

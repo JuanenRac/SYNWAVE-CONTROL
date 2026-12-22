@@ -70,7 +70,7 @@ Escenarios cubiertos por las pruebas en el equipo anfitrión: arranque, petició
 
 ## 🔧 Qué hay hoy
 
-Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas.
+Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas. El supervisor nunca reactiva la RF por sí solo. Admite una orden de silencio, también por un socket local de Linux que solo existe si se configura y que todavía no atiende ningún programa, y tiene un disciplinado lento del oscilador de referencia, apagado por defecto, que no puede activarse hasta elegir sus valores.
 
 ## 📊 Estado del proyecto
 

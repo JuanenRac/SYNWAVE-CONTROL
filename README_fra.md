@@ -70,7 +70,7 @@ Scénarios couverts par les tests sur machine hôte : démarrage, demande d'émi
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests.
+Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests. Le superviseur ne rétablit jamais la RF de lui-même. Il accepte un ordre de coupure, aussi par une socket locale Linux qui n'existe que si elle est configurée et qu'aucun programme ne sert encore, et il possède un asservissement lent de l'oscillateur de référence, désactivé par défaut, qui ne peut être activé tant que ses valeurs ne sont pas choisies.
 
 ## 📊 État du projet
 

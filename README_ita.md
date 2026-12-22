@@ -70,7 +70,7 @@ Scenari coperti dai test sull'host: avvio, richiesta di trasmissione, inibizione
 
 ## 🔧 Cosa c'è oggi
 
-Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto, può essere silenziato su richiesta, torna muto al reset o alla perdita del battito e indica se il battito è attivo. Un gemello host del trasmettitore (tre stadi di potenza con latenza, battito, interblocco, sensore di temperatura e guasti iniettabili) con un supervisore che lo avvia, lo silenzia e lo ferma in un ordine configurato. Un file di configurazione letto in modo rigoroso (chiavi sconosciute e limiti incoerenti vengono rifiutati) e scenari deterministici con seme fisso. Solo simulazione, con test.
+Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto, può essere silenziato su richiesta, torna muto al reset o alla perdita del battito e indica se il battito è attivo. Un gemello host del trasmettitore (tre stadi di potenza con latenza, battito, interblocco, sensore di temperatura e guasti iniettabili) con un supervisore che lo avvia, lo silenzia e lo ferma in un ordine configurato. Un file di configurazione letto in modo rigoroso (chiavi sconosciute e limiti incoerenti vengono rifiutati) e scenari deterministici con seme fisso. Solo simulazione, con test. Il supervisore non riattiva mai la RF da solo. Accetta un comando di silenziamento, anche tramite un socket locale di Linux che esiste solo se configurato e che nessun programma serve ancora, e ha una disciplina lenta dell'oscillatore di riferimento, disattivata per impostazione predefinita, che non si può attivare finché non sono scelti i suoi valori.
 
 ## 📊 Stato del progetto
 
