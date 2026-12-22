@@ -10,16 +10,18 @@
 #include <vector>
 
 #include "synwave/control_config.hpp"
+#include "synwave/mute_feedback.hpp"
 #include "synwave/transmitter_twin.hpp"
 
 namespace synwave::control {
 
 enum class State { Off, Starting, Ready, OnAir, ShuttingDown, Faulted };
 
-enum class Fault { None, Interlock, TelemetryLost, SensorFault, OverTemperature, StageFailure };
+enum class Fault { None, Interlock, TelemetryLost, SensorFault, OverTemperature, StageFailure, MuteFeedbackMismatch };
 
-// What a mute order achieved: the link reads muted, it reads muted but its heartbeat is silent so the reading cannot be
-// trusted, or it does not read muted.
+// What a mute order achieved: the silence is confirmed (the link reads muted and, when the mute feedback is attached, so
+// do the permission chain and the RF detector), the link reads muted but that cannot be trusted or is not confirmed yet, or
+// it does not read muted.
 enum class MuteResult { Confirmed, Unconfirmed, NotMuted };
 
 // Brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in
@@ -29,6 +31,11 @@ class Supervisor {
 public:
     Supervisor(const Config& config, TransmitterTwin& twin)
         : config_(config), twin_(twin), last_heartbeat_(twin.heartbeat_counter()) {}
+
+    // With the feedback attached, silence needs the three readings of mute_feedback.hpp. A mute order in force that they do
+    // not confirm within `mute_confirm_ticks` latches Fault::MuteFeedbackMismatch and stops the transmitter, and the RF is
+    // only given while they confirm the silence that precedes it. The registers must outlive the supervisor.
+    void attach_mute_feedback(StatusRegisters& registers) { feedback_ = &registers; }
 
     State state() const { return state_; }
     Fault fault() const { return fault_; }
@@ -54,7 +61,8 @@ public:
     // an automatic inhibit the reading also has to be back at the release limit (hysteresis). After a mute or a trip for
     // temperature that limit holds even across a stop, a new start or a cleared fault.
     bool request_on_air() {
-        if (state_ != State::Ready || silent_ > 0 || !usable_ || reading_.celsius >= config_.temp_inhibit_c ||
+        if (state_ != State::Ready || silent_ > 0 || !usable_ || !silence_confirmed_by_feedback() ||
+            reading_.celsius >= config_.temp_inhibit_c ||
             ((inhibited_ || overheated_) && reading_.celsius > config_.temp_release_c)) {
             return false;
         }
@@ -87,7 +95,7 @@ public:
         if (!twin_.muted()) {
             return MuteResult::NotMuted;
         }
-        return silent_ > 0 ? MuteResult::Unconfirmed : MuteResult::Confirmed;
+        return silent_ > 0 || !silence_confirmed_by_feedback() ? MuteResult::Unconfirmed : MuteResult::Confirmed;
     }
 
     // A latched fault is cleared only when its cause is gone: interlock closed, heartbeat alive, sensor usable and cool.
@@ -96,9 +104,10 @@ public:
             return false;
         }
         if (!twin_.interlock_closed() || silent_ > 0 || !usable_ || same_ >= config_.sensor_stuck_ticks ||
-            reading_.celsius > config_.temp_release_c) {
+            reading_.celsius > config_.temp_release_c || !silence_confirmed_by_feedback()) {
             return false;
         }
+        unconfirmed_ = 0;
         const bool up = twin_.stage_on(Stage::Psu) && twin_.stage_on(Stage::Exciter) && twin_.stage_on(Stage::Pa);
         fault_ = Fault::None;
         state_ = up ? State::Ready : State::Off;
@@ -128,10 +137,35 @@ public:
             case State::Faulted:
                 break;
         }
+        check_mute_feedback();
     }
 
 private:
     enum class Phase { Command, Wait, Backoff };
+
+    // True without attached feedback: the link is then the only reading there is.
+    bool silence_confirmed_by_feedback() const {
+        return feedback_ == nullptr || read_silence(*feedback_, twin_.muted()) == Silence::Confirmed;
+    }
+
+    // A mute order in force has `mute_confirm_ticks` to be confirmed. A mismatch outranks any other latched fault.
+    void check_mute_feedback() {
+        if (!twin_.muted() || silence_confirmed_by_feedback()) {
+            unconfirmed_ = 0;
+            return;
+        }
+        if (fault_ == Fault::MuteFeedbackMismatch || ++unconfirmed_ <= config_.mute_confirm_ticks) {
+            return;
+        }
+        fault_ = Fault::MuteFeedbackMismatch;
+        inhibited_ = false;
+        twin_.mute();
+        if (state_ == State::Starting || state_ == State::Ready || state_ == State::OnAir) {
+            begin_shutdown();
+        } else if (state_ == State::Off) {
+            state_ = State::Faulted;
+        }
+    }
 
     void observe() {
         const std::uint32_t heartbeat = twin_.heartbeat_counter();
@@ -258,6 +292,8 @@ private:
 
     Config config_;
     TransmitterTwin& twin_;
+    StatusRegisters* feedback_ = nullptr;
+    int unconfirmed_ = 0;
     State state_ = State::Off;
     Fault fault_ = Fault::None;
     Phase phase_ = Phase::Command;

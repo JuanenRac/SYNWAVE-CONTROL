@@ -57,6 +57,8 @@ struct Config {
     int max_start_retries = 2;
     int retry_backoff_ticks = 3;
     int heartbeat_timeout_ticks = 3;
+    // How long a mute order may stay unconfirmed by the mute feedback before the mismatch is latched.
+    int mute_confirm_ticks = 3;
     int sensor_stale_ticks = 3;
     int sensor_stuck_ticks = 8;
     double temp_inhibit_c = 70.0;
@@ -191,6 +193,7 @@ inline const IntKey kIntKeys[] = {
     {"max_start_retries", &Config::max_start_retries, 0},
     {"retry_backoff_ticks", &Config::retry_backoff_ticks, 1},
     {"heartbeat_timeout_ticks", &Config::heartbeat_timeout_ticks, 1},
+    {"mute_confirm_ticks", &Config::mute_confirm_ticks, 1},
     {"sensor_stale_ticks", &Config::sensor_stale_ticks, 1},
     {"sensor_stuck_ticks", &Config::sensor_stuck_ticks, 2},
 };

@@ -22,7 +22,7 @@ add_test(NAME test_simulated_fpga_link COMMAND test_simulated_fpga_link)
 # The twin, the supervisor and the scenarios read their numbers from this file.
 set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_defaults.cfg")
 set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_control_limits test_control_config_hardening
-    test_supervisor_mute)
+    test_supervisor_mute test_mute_feedback test_swctrl_client)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
