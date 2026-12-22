@@ -24,6 +24,10 @@ All notable changes to this project are documented here.
 - README (eight languages): SYNWAVE-UPDATER added to the related repositories.
 - The workflows use the newer pinned versions of the actions they call.
 
+### Known limitations
+
+- The supervisor removes a mute on its own, with no new request from the operator: while on air, after a heartbeat gap shorter than the telemetry timeout, after a brief unusable temperature reading or after a temperature inhibit, it unmutes the RF as soon as the link accepts it and the temperature reading is usable and at or below the release limit.
+
 ## [0.0.1]
 
 - Repository skeleton: Device interface and simulated FPGA link, muted by default; tests.
