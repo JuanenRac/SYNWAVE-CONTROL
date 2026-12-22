@@ -5,10 +5,13 @@
 // =============================================================================
 #pragma once
 
+#include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -87,29 +90,60 @@ inline bool to_int(const std::string& text, int& out) {
         return false;
     }
     char* end = nullptr;
+    errno = 0;
     const long value = std::strtol(text.c_str(), &end, 10);
-    if (*end != '\0') {
+    // A value that does not fit a long, or does not fit an int, is refused instead of being truncated.
+    if (*end != '\0' || errno == ERANGE || value < std::numeric_limits<int>::min() ||
+        value > std::numeric_limits<int>::max()) {
         return false;
     }
     out = static_cast<int>(value);
     return true;
 }
 
+// Plain decimal notation only (optional sign, digits, a point, an exponent): no hexadecimal, no "nan", no "inf".
+// A result that is not finite (an exponent too large for a double) is refused too.
 inline bool to_double(const std::string& text, double& out) {
     if (text.empty()) {
         return false;
     }
+    for (const char c : text) {
+        const bool plain = (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E';
+        if (!plain) {
+            return false;
+        }
+    }
     char* end = nullptr;
     const double value = std::strtod(text.c_str(), &end);
-    if (*end != '\0') {
+    if (*end != '\0' || !std::isfinite(value)) {
         return false;
     }
     out = value;
     return true;
 }
 
+// The seed is an unsigned 32-bit number: a sign other than + and any value above 2^32 - 1 are refused.
+inline bool to_seed(const std::string& text, std::uint32_t& out) {
+    if (text.empty() || text.front() == '-') {
+        return false;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long value = std::strtoull(text.c_str(), &end, 10);
+    if (*end != '\0' || errno == ERANGE || value > std::numeric_limits<std::uint32_t>::max()) {
+        return false;
+    }
+    out = static_cast<std::uint32_t>(value);
+    return true;
+}
+
 inline bool to_order(const std::string& text, std::vector<Stage>& out) {
     std::vector<Stage> order;
+    // getline drops an empty item after the last comma, so a trailing comma is refused here.
+    const std::string trimmed = trim(text);
+    if (trimmed.empty() || trimmed.back() == ',') {
+        return false;
+    }
     std::istringstream stream(text);
     std::string item;
     while (std::getline(stream, item, ',')) {
@@ -196,10 +230,7 @@ inline bool parse_config(std::string_view text, Config& config, std::string& err
         bool ok = true;
         if (key == "seed") {
             known = true;
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(value.c_str(), &end, 10);
-            ok = !value.empty() && *end == '\0';
-            candidate.seed = static_cast<std::uint32_t>(parsed);
+            ok = detail::to_seed(value, candidate.seed);
         } else if (key == "startup_order") {
             known = true;
             ok = detail::to_order(value, candidate.startup_order);
