@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.2] - First release
+
 ### Added
 
 - Host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) and a supervisor that starts, mutes and stops it in a configured order; simulation only.
