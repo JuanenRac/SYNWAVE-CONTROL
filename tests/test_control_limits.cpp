@@ -477,6 +477,7 @@ struct RandomRun {
     std::uint64_t fingerprint = 1469598103934665603ull;
     int ordering_violations = 0;
     bool rf_outside_on_air = false;
+    bool rf_returned_unasked = false;
     int states_seen_mask = 0;
 };
 
@@ -485,9 +486,11 @@ RandomRun random_run(std::uint32_t seed, int ticks) {
     SeededRandom choice(seed);
     RandomRun result;
     for (int tick = 0; tick < ticks; ++tick) {
+        const bool was_muted = bench.twin.muted();
+        bool asked = false;
         switch (choice.next() % 120u) {
             case 0: bench.supervisor.request_start(); break;
-            case 1: bench.supervisor.request_on_air(); break;
+            case 1: asked = bench.supervisor.request_on_air(); break;
             case 2: bench.supervisor.request_stop(); break;
             case 3: bench.supervisor.clear_fault(); break;
             case 4: bench.twin.set_interlock(false); break;
@@ -506,6 +509,9 @@ RandomRun random_run(std::uint32_t seed, int ticks) {
         bench.run(1);
         const State state = bench.supervisor.state();
         result.states_seen_mask |= 1 << static_cast<int>(state);
+        if (was_muted && !bench.twin.muted() && !asked) {
+            result.rf_returned_unasked = true;
+        }
         if (!bench.twin.muted() && state != State::OnAir) {
             result.rf_outside_on_air = true;
         }
@@ -523,6 +529,7 @@ static bool random_faults_never_leave_the_rf_on_outside_on_air_and_never_break_t
     for (const std::uint32_t seed : {1u, 7u, 42u, 2026u, 99999u}) {
         const RandomRun run = random_run(seed, 4000);
         CHECK(!run.rf_outside_on_air);
+        CHECK(!run.rf_returned_unasked);
         CHECK(run.ordering_violations == 0);
         // The run really moved: it was started and it met at least one fault.
         CHECK((run.states_seen_mask & (1 << static_cast<int>(State::Starting))) != 0);

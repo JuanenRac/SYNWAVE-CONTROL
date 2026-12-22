@@ -153,26 +153,47 @@ static bool on_air_is_refused_until_ready_and_then_heats_the_pa() {
     return true;
 }
 
-static bool high_temperature_inhibits_the_rf_and_releases_with_hysteresis() {
+static bool a_stop_and_a_new_start_do_not_forget_a_thermal_mute() {
+    // Hardly any cooling: the PA is still above the release limit after the restart.
+    Bench bench("cool_per_tick = 0.01\n");
+    CHECK(bench.go_on_air());
+    CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
+    bench.supervisor.request_stop();
+    CHECK(bench.until_state(State::Off) >= 0);
+    CHECK(bench.bring_up());
+    CHECK(bench.twin.temperature().celsius > bench.config.temp_release_c);
+    CHECK(bench.twin.temperature().celsius < bench.config.temp_inhibit_c);
+    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!bench.twin.rf_active());
+    return true;
+}
+
+static bool high_temperature_mutes_and_the_rf_stays_off_until_asked_again() {
     Bench bench;
     CHECK(bench.go_on_air());
     CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
     CHECK(!bench.twin.rf_active());
     CHECK(bench.twin.muted());
-    CHECK(bench.supervisor.state() == State::OnAir);
-    CHECK(bench.run_until([&] { return !bench.supervisor.rf_inhibited(); }, 100) >= 0);
-    CHECK(bench.twin.rf_active());
-    CHECK(bench.twin.true_temperature() <= bench.config.temp_release_c + 1.0);
-    // Over a long run the temperature cycles between the limits and never reaches the trip.
-    double highest = 0.0;
+    CHECK(bench.supervisor.state() == State::Ready);
+    // Still above the release limit: asking is refused (hysteresis).
+    CHECK(bench.run_until([&] { return bench.twin.temperature().celsius < bench.config.temp_inhibit_c - 1.0; }, 100) >= 0);
+    CHECK(!bench.supervisor.request_on_air());
+    // Cold again, and for as long as nobody asks, the RF stays off.
     for (int i = 0; i < 400; ++i) {
         bench.run(1);
-        highest = std::max(highest, bench.twin.true_temperature());
+        CHECK(!bench.twin.rf_active());
     }
-    CHECK(highest < bench.config.temp_trip_c);
-    CHECK(bench.supervisor.inhibit_count() >= 3);
+    CHECK(bench.twin.temperature().celsius <= bench.config.temp_release_c);
+    CHECK(bench.supervisor.rf_inhibited());
+    CHECK(bench.supervisor.inhibit_count() == 1);
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(bench.supervisor.request_on_air());
+    CHECK(!bench.supervisor.rf_inhibited());
+    CHECK(bench.twin.rf_active());
+    // It mutes again the next time, and the temperature never reaches the trip.
+    CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
+    CHECK(bench.supervisor.inhibit_count() == 2);
+    CHECK(bench.twin.true_temperature() < bench.config.temp_trip_c);
     return true;
 }
 
@@ -237,12 +258,15 @@ static bool a_short_heartbeat_gap_mutes_but_is_not_a_fault() {
     bench.run(5);
     bench.twin.set_telemetry_lost(true);
     bench.run(bench.config.heartbeat_timeout_ticks - 1);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(bench.supervisor.state() == State::Ready);
     CHECK(!bench.twin.rf_active());
     bench.twin.set_telemetry_lost(false);
-    CHECK(bench.run_until([&] { return bench.twin.rf_active(); }, 20) >= 0);
+    bench.run(20);
+    CHECK(!bench.twin.rf_active());
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(bench.supervisor.request_on_air());
+    CHECK(bench.twin.rf_active());
     return true;
 }
 
@@ -268,9 +292,12 @@ static bool a_short_sensor_dropout_inhibits_without_a_fault() {
     CHECK(!bench.twin.rf_active());
     CHECK(bench.supervisor.fault() == Fault::None);
     bench.twin.inject_sensor_fault(SensorFault::None);
-    CHECK(bench.run_until([&] { return bench.twin.rf_active(); }, 10) >= 0);
-    CHECK(!bench.supervisor.rf_inhibited());
-    CHECK(bench.supervisor.state() == State::OnAir);
+    bench.run(10);
+    CHECK(!bench.twin.rf_active());
+    CHECK(bench.supervisor.rf_inhibited());
+    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(bench.supervisor.request_on_air());
+    CHECK(bench.twin.rf_active());
     return true;
 }
 
@@ -433,7 +460,8 @@ int main() {
     return run_cases({
                {"start_brings_the_stages_up_in_order_with_the_rf_muted", start_brings_the_stages_up_in_order_with_the_rf_muted},
                {"on_air_is_refused_until_ready_and_then_heats_the_pa", on_air_is_refused_until_ready_and_then_heats_the_pa},
-               {"high_temperature_inhibits_the_rf_and_releases_with_hysteresis", high_temperature_inhibits_the_rf_and_releases_with_hysteresis},
+               {"high_temperature_mutes_and_the_rf_stays_off_until_asked_again", high_temperature_mutes_and_the_rf_stays_off_until_asked_again},
+               {"a_stop_and_a_new_start_do_not_forget_a_thermal_mute", a_stop_and_a_new_start_do_not_forget_a_thermal_mute},
                {"an_open_interlock_mutes_at_once_and_stops_in_order", an_open_interlock_mutes_at_once_and_stops_in_order},
                {"an_interlock_opening_while_starting_stops_without_the_pa", an_interlock_opening_while_starting_stops_without_the_pa},
                {"lost_telemetry_mutes_at_once_and_latches_until_it_returns", lost_telemetry_mutes_at_once_and_latches_until_it_returns},

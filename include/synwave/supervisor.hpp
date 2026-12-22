@@ -24,7 +24,7 @@ enum class MuteResult { Confirmed, Unconfirmed, NotMuted };
 
 // Brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in
 // doubt: an open interlock, a silent heartbeat, a sensor that is missing, stuck or out of range, or a temperature that
-// is too high. Every limit comes from the Config. It talks to the hardware only through the twin's interface.
+// is too high. It never asks for the RF on its own: only request_on_air() does. Every limit comes from the Config. It talks to the hardware only through the twin's interface.
 class Supervisor {
 public:
     Supervisor(const Config& config, TransmitterTwin& twin)
@@ -32,6 +32,7 @@ public:
 
     State state() const { return state_; }
     Fault fault() const { return fault_; }
+    // True from an automatic inhibit until a new request for the RF is accepted, a stop or a fault.
     bool rf_inhibited() const { return inhibited_; }
     int retries_used() const { return retries_; }
     int inhibit_count() const { return inhibit_count_; }
@@ -49,14 +50,19 @@ public:
         return true;
     }
 
-    // Only from Ready, with a usable reading below the inhibit limit and a link that agrees.
+    // Only from Ready, with the heartbeat alive, a usable reading below the inhibit limit and a link that agrees. After
+    // an automatic inhibit the reading also has to be back at the release limit (hysteresis). After a mute or a trip for
+    // temperature that limit holds even across a stop, a new start or a cleared fault.
     bool request_on_air() {
-        if (state_ != State::Ready || !usable_ || reading_.celsius >= config_.temp_inhibit_c) {
+        if (state_ != State::Ready || silent_ > 0 || !usable_ || reading_.celsius >= config_.temp_inhibit_c ||
+            ((inhibited_ || overheated_) && reading_.celsius > config_.temp_release_c)) {
             return false;
         }
         if (!twin_.request_unmute()) {
             return false;
         }
+        inhibited_ = false;
+        overheated_ = false;
         state_ = State::OnAir;
         return true;
     }
@@ -159,6 +165,7 @@ private:
             return true;
         }
         if (pa_up && usable_ && reading_.celsius >= config_.temp_trip_c) {
+            overheated_ = true;
             raise(Fault::OverTemperature, true);
             return true;
         }
@@ -236,20 +243,16 @@ private:
         }
     }
 
-    // Mute when the temperature is high or the reading is in doubt; release only with margin (hysteresis). A mute the
-    // link made on its own (a short heartbeat gap) is treated the same way, so the RF returns only through a request.
+    // Mute when the temperature is high or the reading is in doubt, or when the link muted on its own (a short heartbeat
+    // gap), and go back to Ready: the RF returns only through a new request_on_air().
     void manage_inhibit() {
         const bool hot = usable_ && reading_.celsius >= config_.temp_inhibit_c;
-        if (!inhibited_) {
-            if (!usable_ || hot || twin_.muted()) {
-                inhibited_ = true;
-                ++inhibit_count_;
-                twin_.mute();
-            }
-        } else if (usable_ && reading_.celsius <= config_.temp_release_c) {
-            if (twin_.request_unmute()) {
-                inhibited_ = false;
-            }
+        if (!usable_ || hot || twin_.muted()) {
+            inhibited_ = true;
+            overheated_ = overheated_ || hot;
+            ++inhibit_count_;
+            twin_.mute();
+            state_ = State::Ready;
         }
     }
 
@@ -264,6 +267,7 @@ private:
     bool have_last_ = false;
     bool usable_ = false;
     bool inhibited_ = false;
+    bool overheated_ = false;  // only an accepted request_on_air() clears it
     std::size_t index_ = 0;
     std::size_t shutdown_index_ = 0;
     int silent_ = 0;

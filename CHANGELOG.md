@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and, after such an inhibit, the temperature at or below the release limit. After a mute or a trip for temperature the release limit also holds across a stop and a new start. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
+
+
 ### Added
 
 - A mute order for the supervisor (`request_mute()`): it takes the RF off in any state, leaves the power stages as they are and never enables the RF; from on air it goes back to `Ready`, muted, until a new `request_on_air()`. It reports whether the mute is confirmed.
