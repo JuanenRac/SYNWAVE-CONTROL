@@ -60,9 +60,17 @@ SYNWAVE is a digital FM (87-108 MHz) and DAB (174-230 MHz) transmitter and excit
 
 Services reach devices only through it. Every driver has a simulated backend, because the hardware does not exist yet.
 
+### Host twin and supervisor (simulation only)
+
+- `control_config.hpp` holds every tuned value (latencies, timeouts, retries, temperature limits, stage orders, the seed) and reads it from a `key = value` file; `tests/control_defaults.cfg` is the reference file. An unknown key, a bad value or inconsistent limits are refused.
+- `transmitter_twin.hpp` is a deterministic twin: three power stages (supply, exciter, power amplifier) with switching latency, the FPGA link that mutes the RF, a heartbeat, an interlock and one temperature sensor. A bench injects faults: heartbeat loss, open interlock, sensor dropout, stuck or out-of-range reading, cooling failure and stages that fail to start. The twin counts any stage switched out of order instead of hiding it.
+- `supervisor.hpp` brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in doubt. An unavailable reading is never read as a zero.
+
+Scenarios covered by the host tests: start, on-air request, RF inhibit with hysteresis, interlock (running and starting), lost and briefly interrupted telemetry, sensor dropout (short and long), stuck and out-of-range sensor, cooling failure, start retries and their limit, a stage slower than its timeout, the order of the stop, refused starts and repeatability from a seed. Nothing here has run on hardware.
+
 ## 🔧 What is here today
 
-A device interface and a simulated FPGA link that starts muted and mutes again on reset or lost heartbeat, with tests.
+A device interface and a simulated FPGA link that starts muted, can be muted on request, mutes again on reset or lost heartbeat and reports whether its heartbeat is alive. A host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) with a supervisor that starts, mutes and stops it in a configured order. A configuration file read strictly (unknown keys and inconsistent limits are refused) and deterministic scenarios with a fixed seed. Simulation only, with tests.
 
 ## 📊 Project status
 

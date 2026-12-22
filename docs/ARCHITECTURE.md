@@ -6,10 +6,6 @@ Services reach devices only through it. Every driver has a simulated backend, be
 
 Flow: Services (requests) -> SYNWAVE-CONTROL (hardware abstraction) -> Devices (simulated backend).
 
-## Today
-
-A device interface and a simulated FPGA link that starts muted and mutes again on reset or lost heartbeat, with tests.
-
 ## Host twin and supervisor (simulation only)
 
 - `control_config.hpp` holds every tuned value (latencies, timeouts, retries, temperature limits, stage orders, the seed) and reads it from a `key = value` file; `tests/control_defaults.cfg` is the reference file. An unknown key, a bad value or inconsistent limits are refused.
@@ -17,5 +13,9 @@ A device interface and a simulated FPGA link that starts muted and mutes again o
 - `supervisor.hpp` brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in doubt. An unavailable reading is never read as a zero.
 
 Scenarios covered by the host tests: start, on-air request, RF inhibit with hysteresis, interlock (running and starting), lost and briefly interrupted telemetry, sensor dropout (short and long), stuck and out-of-range sensor, cooling failure, start retries and their limit, a stage slower than its timeout, the order of the stop, refused starts and repeatability from a seed. Nothing here has run on hardware.
+
+## Today
+
+A device interface and a simulated FPGA link that starts muted, can be muted on request, mutes again on reset or lost heartbeat and reports whether its heartbeat is alive. A host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) with a supervisor that starts, mutes and stops it in a configured order. A configuration file read strictly (unknown keys and inconsistent limits are refused) and deterministic scenarios with a fixed seed. Simulation only, with tests.
 
 ![Architecture](../images/architecture.svg)

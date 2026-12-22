@@ -60,9 +60,17 @@ SYNWAVE è un progetto di trasmettitore ed eccitatore digitale FM (87-108 MHz) e
 
 I servizi raggiungono i dispositivi solo attraverso di esso. Ogni driver ha un equivalente simulato, perché l'hardware non esiste ancora.
 
+### Gemello sull'host e supervisore (solo simulazione)
+
+- `control_config.hpp` contiene ogni valore regolato (latenze, timeout, tentativi, limiti di temperatura, ordini degli stadi, il seme) e lo legge da un file `chiave = valore`; `tests/control_defaults.cfg` è il file di riferimento. Una chiave sconosciuta, un valore errato o limiti incoerenti vengono rifiutati.
+- `transmitter_twin.hpp` è un gemello deterministico: tre stadi di potenza (alimentazione, eccitatore, amplificatore di potenza) con latenza di commutazione, il collegamento FPGA che silenzia la RF, un battito, un interblocco e un sensore di temperatura. Un banco inietta guasti: perdita del battito, interblocco aperto, caduta del sensore, lettura bloccata o fuori intervallo, guasto di raffreddamento e stadi che non partono. Il gemello conta ogni stadio commutato fuori ordine invece di nasconderlo.
+- `supervisor.hpp` accende e spegne gli stadi nell'ordine configurato e tiene la RF silenziata ogni volta che qualcosa da cui dipende è in dubbio. Una lettura non disponibile non viene mai letta come zero.
+
+Scenari coperti dai test sull'host: avvio, richiesta di trasmissione, inibizione RF con isteresi, interblocco (in marcia e in avvio), telemetria persa e brevemente interrotta, caduta del sensore (breve e lunga), sensore bloccato e fuori intervallo, guasto di raffreddamento, tentativi di avvio e loro limite, uno stadio più lento del suo timeout, l'ordine di arresto, avvii rifiutati e ripetibilità a partire da un seme. Nulla di tutto ciò è stato eseguito su hardware.
+
 ## 🔧 Cosa c'è oggi
 
-Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto e torna muto al reset o alla perdita del battito, con test.
+Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto, può essere silenziato su richiesta, torna muto al reset o alla perdita del battito e indica se il battito è attivo. Un gemello host del trasmettitore (tre stadi di potenza con latenza, battito, interblocco, sensore di temperatura e guasti iniettabili) con un supervisore che lo avvia, lo silenzia e lo ferma in un ordine configurato. Un file di configurazione letto in modo rigoroso (chiavi sconosciute e limiti incoerenti vengono rifiutati) e scenari deterministici con seme fisso. Solo simulazione, con test.
 
 ## 📊 Stato del progetto
 
