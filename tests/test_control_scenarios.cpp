@@ -153,6 +153,21 @@ static bool on_air_is_refused_until_ready_and_then_heats_the_pa() {
     return true;
 }
 
+static bool a_stop_and_a_new_start_do_not_forget_a_thermal_mute() {
+    // Hardly any cooling: the PA is still above the release limit after the restart.
+    Bench bench("cool_per_tick = 0.01\n");
+    CHECK(bench.go_on_air());
+    CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
+    bench.supervisor.request_stop();
+    CHECK(bench.until_state(State::Off) >= 0);
+    CHECK(bench.bring_up());
+    CHECK(bench.twin.temperature().celsius > bench.config.temp_release_c);
+    CHECK(bench.twin.temperature().celsius < bench.config.temp_inhibit_c);
+    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!bench.twin.rf_active());
+    return true;
+}
+
 static bool high_temperature_mutes_and_the_rf_stays_off_until_asked_again() {
     Bench bench;
     CHECK(bench.go_on_air());
@@ -446,6 +461,7 @@ int main() {
                {"start_brings_the_stages_up_in_order_with_the_rf_muted", start_brings_the_stages_up_in_order_with_the_rf_muted},
                {"on_air_is_refused_until_ready_and_then_heats_the_pa", on_air_is_refused_until_ready_and_then_heats_the_pa},
                {"high_temperature_mutes_and_the_rf_stays_off_until_asked_again", high_temperature_mutes_and_the_rf_stays_off_until_asked_again},
+               {"a_stop_and_a_new_start_do_not_forget_a_thermal_mute", a_stop_and_a_new_start_do_not_forget_a_thermal_mute},
                {"an_open_interlock_mutes_at_once_and_stops_in_order", an_open_interlock_mutes_at_once_and_stops_in_order},
                {"an_interlock_opening_while_starting_stops_without_the_pa", an_interlock_opening_while_starting_stops_without_the_pa},
                {"lost_telemetry_mutes_at_once_and_latches_until_it_returns", lost_telemetry_mutes_at_once_and_latches_until_it_returns},

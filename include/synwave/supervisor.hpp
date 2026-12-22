@@ -47,16 +47,18 @@ public:
     }
 
     // Only from Ready, with the heartbeat alive, a usable reading below the inhibit limit and a link that agrees. After
-    // an automatic inhibit the reading also has to be back at the release limit (hysteresis).
+    // an automatic inhibit the reading also has to be back at the release limit (hysteresis). After a mute or a trip for
+    // temperature that limit holds even across a stop, a new start or a cleared fault.
     bool request_on_air() {
         if (state_ != State::Ready || silent_ > 0 || !usable_ || reading_.celsius >= config_.temp_inhibit_c ||
-            (inhibited_ && reading_.celsius > config_.temp_release_c)) {
+            ((inhibited_ || overheated_) && reading_.celsius > config_.temp_release_c)) {
             return false;
         }
         if (!twin_.request_unmute()) {
             return false;
         }
         inhibited_ = false;
+        overheated_ = false;
         state_ = State::OnAir;
         return true;
     }
@@ -145,6 +147,7 @@ private:
             return true;
         }
         if (pa_up && usable_ && reading_.celsius >= config_.temp_trip_c) {
+            overheated_ = true;
             raise(Fault::OverTemperature, true);
             return true;
         }
@@ -228,6 +231,7 @@ private:
         const bool hot = usable_ && reading_.celsius >= config_.temp_inhibit_c;
         if (!usable_ || hot || twin_.muted()) {
             inhibited_ = true;
+            overheated_ = overheated_ || hot;
             ++inhibit_count_;
             twin_.mute();
             state_ = State::Ready;
@@ -245,6 +249,7 @@ private:
     bool have_last_ = false;
     bool usable_ = false;
     bool inhibited_ = false;
+    bool overheated_ = false;  // only an accepted request_on_air() clears it
     std::size_t index_ = 0;
     std::size_t shutdown_index_ = 0;
     int silent_ = 0;

@@ -14,7 +14,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
-- The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and the temperature at or below the release limit. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
+- The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and, after such an inhibit, the temperature at or below the release limit. After a mute or a trip for temperature the release limit also holds across a stop and a new start. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
 - The configuration reader no longer accepts values that were silently altered or unsafe: an integer outside the `int` range (it was truncated), a decimal that is `nan`, `inf`, hexadecimal or too large for a double, a `seed` that is negative or above 4294967295 (it wrapped around) and an order list with a trailing comma. Each is refused with the existing "bad value" error and leaves the configuration untouched; the reference file and plain decimal values are still read. Regression tests in `tests/test_control_config_hardening.cpp`, run by `ctest`.
 
 ### Changed
