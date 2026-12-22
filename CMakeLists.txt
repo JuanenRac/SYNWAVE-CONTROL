@@ -27,3 +27,11 @@ foreach(name test_control_config test_control_scenarios test_control_limits test
   target_compile_definitions(${name} PRIVATE SYNWAVE_DEFAULTS_CFG="${SYNWAVE_DEFAULTS_CFG_PATH}")
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# The OCXO discipline and its telemetry, against the host twin. discipline_defaults.cfg is the shipped file (loop off).
+add_executable(test_ocxo_discipline tests/test_ocxo_discipline.cpp)
+target_include_directories(test_ocxo_discipline PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_compile_definitions(test_ocxo_discipline PRIVATE
+  SYNWAVE_BENCH_CFG="${CMAKE_CURRENT_SOURCE_DIR}/tests/discipline_bench.cfg"
+  SYNWAVE_SHIPPED_CFG="${CMAKE_CURRENT_SOURCE_DIR}/tests/discipline_defaults.cfg")
+add_test(NAME test_ocxo_discipline COMMAND test_ocxo_discipline)

@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Software side of the external reference: the FPGA registers `MUTE_FEEDBACK`, `REF_STATUS` and `REF_ERROR` are read, and the telemetry `CLOCK_REF_ERROR`, `RF_MUTE_FB`, `RF_CHAIN_STATE` and `CLOCK_OCXO_TUNE` is built from them and from the tuning converter. A reading that is not valid carries no value.
+- Slow OCXO discipline (jump rejection, filter, limited steps, acquisition before the first change) with its own strict configuration file. It is off by default and cannot be enabled until every value is given, because the oscillator and the converter are not chosen. The trim is left where it is without a valid measurement.
+- Host twin of the registers, the converter and the oscillator, and `tests/test_ocxo_discipline.cpp`; simulation only.
+
 ## [0.0.2] - First release
 
 ### Added
