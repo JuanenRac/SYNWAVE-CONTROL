@@ -13,6 +13,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- The project manifest now declares `evidence: simulator`: the transmitter twin, the supervisor and the deterministic host scenarios (`tests/test_control_scenarios.cpp`, together with `tests/test_control_config.cpp` and `tests/test_simulated_fpga_link.cpp`) are run by `ctest` in CI. Nothing has run on SYNWAVE hardware: the evidence is simulation only, and maturity stays scaffolding.
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.
 - README (eight languages): SYNWAVE-UPDATER added to the related repositories.
 - The workflows use the newer pinned versions of the actions they call.
