@@ -12,6 +12,10 @@ All notable changes to this project are documented here.
 - The simulated FPGA link can be muted by request and reports whether its heartbeat is alive.
 - `tests/test_control_limits.cpp`, run by `ctest`: edges of every configuration key and of the temperature order, broken and oversized configuration text, requests made in the wrong state, retries at their limit, and a seeded run with random faults that checks the RF is never on outside the on-air state and the stage order is never broken. No production code changed.
 
+### Fixed
+
+- The configuration reader no longer accepts values that were silently altered or unsafe: an integer outside the `int` range (it was truncated), a decimal that is `nan`, `inf`, hexadecimal or too large for a double, a `seed` that is negative or above 4294967295 (it wrapped around) and an order list with a trailing comma. Each is refused with the existing "bad value" error and leaves the configuration untouched; the reference file and plain decimal values are still read. Regression tests in `tests/test_control_config_hardening.cpp`, run by `ctest`.
+
 ### Changed
 
 - The project manifest now declares `evidence: simulator`: the transmitter twin, the supervisor and the deterministic host scenarios (`tests/test_control_scenarios.cpp`, together with `tests/test_control_config.cpp` and `tests/test_simulated_fpga_link.cpp`) are run by `ctest` in CI. Nothing has run on SYNWAVE hardware: the evidence is simulation only, and maturity stays scaffolding.
