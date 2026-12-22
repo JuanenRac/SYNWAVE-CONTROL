@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- A mute order for the supervisor (`request_mute()`): it takes the RF off in any state, leaves the power stages as they are and never enables the RF; from on air it goes back to `Ready`, muted, until a new `request_on_air()`. It reports whether the mute is confirmed.
+- A local (Unix domain) socket on Linux that takes that order, one JSON line in each direction and one connection for each order. No socket exists unless `supervisor_socket` is set in the configuration; it is owner only (`0600`) unless `supervisor_socket_mode = 0660`. It answers `completed` only when the link reads muted with a live heartbeat, `accepted` when it cannot be confirmed, `failed` when the RF does not read muted and `rejected` for anything else. It is a component to be polled by the process that runs the supervisor; no such program is provided yet. Tested only against the simulated twin.
+
 ## [0.0.2] - First release
 
 ### Added

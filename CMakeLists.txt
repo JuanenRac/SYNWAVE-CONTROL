@@ -21,7 +21,13 @@ add_test(NAME test_simulated_fpga_link COMMAND test_simulated_fpga_link)
 
 # The twin, the supervisor and the scenarios read their numbers from this file.
 set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_defaults.cfg")
-foreach(name test_control_config test_control_scenarios test_control_limits test_control_config_hardening)
+set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_control_limits test_control_config_hardening
+    test_supervisor_mute)
+# The local socket of the supervisor exists only on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
+endif()
+foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
   add_executable(${name} tests/${name}.cpp)
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   target_compile_definitions(${name} PRIVATE SYNWAVE_DEFAULTS_CFG="${SYNWAVE_DEFAULTS_CFG_PATH}")
