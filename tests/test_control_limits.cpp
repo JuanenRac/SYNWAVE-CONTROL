@@ -453,14 +453,14 @@ static bool on_air_is_refused_when_the_sensor_is_not_usable_or_too_hot() {
     }
     {
         // The inhibit limit sits just above the ambient: still cool enough to go on air.
-        Bench bench("temp_release_c = 30.2\ntemp_inhibit_c = 30.4\ntemp_trip_c = 85\nnoise_c = 0\n");
+        Bench bench("temp_release_c = 30.2\ntemp_inhibit_c = 30.4\ntemp_trip_c = 85\n");
         CHECK(bench.supervisor.request_start());
         CHECK(bench.until_state(State::Ready));
         bench.run(1);
         CHECK(bench.supervisor.request_on_air());
     }
     {
-        Bench bench("temp_release_c = 25\ntemp_inhibit_c = 29.9\ntemp_trip_c = 85\nnoise_c = 0\n");
+        Bench bench("temp_release_c = 25\ntemp_inhibit_c = 29.9\ntemp_trip_c = 85\n");
         CHECK(bench.supervisor.request_start());
         CHECK(bench.until_state(State::Ready));
         bench.run(1);
