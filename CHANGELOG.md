@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
+
 ### Added
 
 - The registry of nodes compares them with the places and kinds an amplifier profile expects (`compare_with()`): missing, not enrolled, another kind, not online or not in the profile. It can only be a reason not to arm, and nothing reads it yet. Simulation only.
