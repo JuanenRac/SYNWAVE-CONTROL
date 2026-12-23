@@ -233,7 +233,8 @@ bool the_simulated_supervisor_starts_disarmed_and_the_socket_only_reads_and_mute
     CHECK(answer_supervisor_line("{\"v\":1,\"type\":\"state.get\"}", mute, state).find("DISARMED_READY") !=
           std::string::npos);
     CHECK(answer_supervisor_line("{\"v\":1,\"type\":\"tx.arm\"}", mute, state).find("rejected") != std::string::npos);
-    CHECK(answer_supervisor_line("{\"v\":1,\"type\":\"state.get\",\"action\":\"mute\"}", mute, state).find("rejected") !=
+    // A line that asks both is taken as the mute: the mute is never made harder to give.
+    CHECK(answer_supervisor_line("{\"v\":1,\"type\":\"state.get\",\"action\":\"mute\"}", mute, state).find("RF reads muted") !=
           std::string::npos);
     CHECK(sim.command("activate").rfind("refused", 0) == 0);
     sim.command("arm");
