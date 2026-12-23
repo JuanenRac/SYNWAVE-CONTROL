@@ -5,6 +5,7 @@
 // =============================================================================
 // The messages of the supervisor socket: one line of JSON in each direction, 512 bytes at most with its line feed. The
 // request is {"v":1,"action":"mute"} and the answer {"v":1,"status":"...","reason":"..."}. The only order is the mute.
+// {"v":1,"type":"state.get"} reads the state, when the program serves it; it orders nothing.
 #pragma once
 
 #include <cstddef>
@@ -19,6 +20,8 @@ namespace synwave::control {
 inline constexpr std::size_t kSupervisorLineMax = 512;
 
 using MuteOrder = std::function<MuteResult()>;
+// The whole state line, with its line feed.
+using StateQuery = std::function<std::string()>;
 
 namespace detail {
 
@@ -69,8 +72,9 @@ inline bool take_scalar(std::string_view text, std::size_t& at, std::string_view
     return !out.empty();
 }
 
-// True only for one flat object that says version 1 and the action "mute", each exactly once.
-inline bool is_mute_request(std::string_view text) {
+// True only for one flat object that says version 1 and `name` with the value `wanted`, each exactly once. A state
+// request that also carries an action is not taken.
+inline bool is_request(std::string_view text, std::string_view name, std::string_view wanted) {
     std::size_t at = 0;
     int versions = 0;
     int actions = 0;
@@ -89,11 +93,13 @@ inline bool is_mute_request(std::string_view text) {
                 return false;
             }
             ++versions;
-        } else if (key == "action") {
-            if (!quoted || value != "mute") {
+        } else if (key == name) {
+            if (!quoted || value != wanted) {
                 return false;
             }
             ++actions;
+        } else if (name == "type" && key == "action") {
+            return false;
         }
     } while (take(text, at, ','));
     if (!take(text, at, '}')) {
@@ -109,9 +115,13 @@ inline std::string supervisor_answer(std::string_view status, std::string_view r
 
 }  // namespace detail
 
-// The answer line to one request line (without its line feed). `mute` is called only for a well formed mute request.
-inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute) {
-    if (line.size() >= kSupervisorLineMax || !detail::is_mute_request(line)) {
+// The answer line to one request line (without its line feed). `mute` is called only for a well formed mute request and
+// `state` only for a well formed state request.
+inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {}) {
+    if (state && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "state.get")) {
+        return state();
+    }
+    if (line.size() >= kSupervisorLineMax || !detail::is_request(line, "action", "mute")) {
         return detail::supervisor_answer("rejected", "only a version 1 mute request is accepted");
     }
     switch (mute()) {

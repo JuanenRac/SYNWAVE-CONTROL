@@ -1,0 +1,71 @@
+// =============================================================================
+// SYNWAVE - tools/supervisor_sim_main.cpp
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
+// SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH]
+// Console orders on standard input; the socket, when given, takes the mute and state.get. It ends with "quit" or at the
+// end of the input.
+#include <poll.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+#include "synwave/supervisor_console.hpp"
+#include "synwave/supervisor_socket_linux.hpp"
+
+using namespace synwave::control;
+
+int main(int argc, char** argv) {
+    TxLimits limits;
+    if (argc < 2 || argc > 3 || !load_tx_limits(argv[1], limits)) {
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH] (a readable limits file is required)\n", argv[0]);
+        return 2;
+    }
+    Config config;
+    config.supervisor_socket = argc == 3 ? argv[2] : "";
+    SupervisorSocket socket;
+    std::string error;
+    if (!socket.open(config, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    SimulatedSupervisor supervisor(limits);
+    const MuteOrder mute = [&] { return supervisor.mute(); };
+    const StateQuery state = [&] { return supervisor.state_line(); };
+    const auto start = std::chrono::steady_clock::now();
+    const auto now_ms = [&] {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+    };
+    // A pass several times within the shortest age a reading may have.
+    const int period_ms = static_cast<int>(limits.fast_age_ms / 4 > 0 ? limits.fast_age_ms / 4 : 1);
+    std::string pending;
+    for (;;) {
+        supervisor.step(now_ms());
+        socket.serve_once(0, mute, state);
+        pollfd input{STDIN_FILENO, POLLIN, 0};
+        if (poll(&input, 1, period_ms) <= 0) {
+            continue;
+        }
+        char chunk[256];
+        const ssize_t got = read(STDIN_FILENO, chunk, sizeof chunk);
+        if (got <= 0) {
+            return 0;
+        }
+        pending.append(chunk, static_cast<std::size_t>(got));
+        for (std::size_t end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
+            const std::string line = pending.substr(0, end);
+            pending.erase(0, end + 1);
+            if (line == "quit") {
+                return 0;
+            }
+            supervisor.step(now_ms());
+            std::printf("%s\n", supervisor.command(line).c_str());
+            std::fflush(stdout);
+        }
+    }
+}

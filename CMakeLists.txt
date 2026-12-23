@@ -23,7 +23,7 @@ add_test(NAME test_simulated_fpga_link COMMAND test_simulated_fpga_link)
 set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_defaults.cfg")
 set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_control_limits test_control_config_hardening
     test_supervisor_mute test_mute_feedback test_swctrl_client
-    test_holdover test_protection)
+    test_holdover test_protection test_transmitter_state)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
@@ -35,6 +35,15 @@ foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
     SYNWAVE_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# The simulated supervisor program: it serves the mute and the state on the local socket.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(synwave-supervisor-sim tools/supervisor_sim_main.cpp)
+  target_include_directories(synwave-supervisor-sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  add_test(NAME supervisor_sim_starts_disarmed COMMAND sh -c
+    "printf 'state\\nquit\\n' | $<TARGET_FILE:synwave-supervisor-sim> ${CMAKE_CURRENT_SOURCE_DIR}/tests/transmitter_limits_example.cfg")
+  set_tests_properties(supervisor_sim_starts_disarmed PROPERTIES PASS_REGULAR_EXPRESSION "state=DISARMED_READY")
+endif()
 
 # The OCXO discipline and its telemetry, against the host twin. discipline_defaults.cfg is the shipped file (loop off).
 add_executable(test_ocxo_discipline tests/test_ocxo_discipline.cpp)
