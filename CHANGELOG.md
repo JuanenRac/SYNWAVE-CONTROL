@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- A supervisor without attached protections, or with limits that were not loaded, now refuses to start any power stage.
+
 ### Fixed
 
 - The supervisor no longer unmutes the RF by itself. After an automatic inhibit (high temperature, a reading in doubt or a short heartbeat gap) it goes back to `Ready` and stays muted until a new `request_on_air()`, which is accepted only with a live heartbeat and, after such an inhibit, the temperature at or below the release limit. After a mute or a trip for temperature the release limit also holds across a stop and a new start. Regression tests in `tests/test_control_scenarios.cpp` and `tests/test_control_limits.cpp`, in simulation only.
@@ -11,6 +15,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Protections of the power amplifier, its supply and the RF measurement in the supervisor (`protection.hpp`, `attach_protection()`): trips for reflected and forward power, amplifier temperature, rail voltage, current and an unreadable, repeated or impossible sample, each latched with its own fault; drive folded back for reflected power or temperature and recovered only at the release limits; the rail checked before the next stage starts; rules for clearing a fault; and a bounded event log. The limits are read from a private file. See `docs/PROTECTION.md`. Simulation only, with a host twin of the amplifier (`pa_plant_twin.hpp`) and seeded fault injection in `tests/test_protection.cpp`.
 - External reference rule and holdover (`holdover.hpp`): a DAB or single-frequency profile is not given the RF without a valid reference; after a loss the time and the frequency error are counted and kept across restarts. The limits are read from a private file outside the repository; without it no order is allowed, and past a limit the supervisor goes back to `Ready`, muted, until a new order. An unreadable record counts as exhausted. See `docs/REFERENCE_HOLDOVER.md`. Simulation only.
 - Resume gate (`resume_gate.hpp`): says whether a resume after a mains cut would be allowed; off by default, refused by a "local only" lock that is set or unreadable and by too many resumes inside the window. It gives no RF back: nothing is wired to it.
 - Silence confirmed by three readings (`mute_feedback.hpp`): the mute order held by the FPGA, the permission chain and the RF detector. With the feedback attached, a mute order not confirmed within `mute_confirm_ticks` latches `RF_MUTE_FEEDBACK_MISMATCH` and stops the transmitter, the RF is not given without a confirmed silence, and a mute is answered as completed only when the three agree. See `docs/SILENCE_CONFIRMATION.md`. Simulation only.

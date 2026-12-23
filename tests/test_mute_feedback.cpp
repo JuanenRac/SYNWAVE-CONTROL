@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "protection_support.hpp"
 #include "test_support.hpp"
 
 using namespace synwave::control;
@@ -54,6 +55,7 @@ struct Bench {
     TransmitterTwin twin{config};
     Feedback feedback{twin};
     Supervisor supervisor{config, twin};
+    ExampleProtection protection{twin, supervisor};
 
     Bench() { supervisor.attach_mute_feedback(feedback); }
 

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "protection_support.hpp"
 #include "test_support.hpp"
 
 using namespace synwave::control;
@@ -83,6 +84,7 @@ bool an_order_over_the_socket_mutes_the_simulated_transmitter() {
     config.supervisor_socket = scratch.path;
     TransmitterTwin twin(config);
     Supervisor supervisor(config, twin);
+    ExampleProtection protection{twin, supervisor};
     CHECK(supervisor.request_start());
     for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
         twin.advance();

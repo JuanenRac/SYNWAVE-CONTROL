@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "protection_support.hpp"
 #include "test_support.hpp"
 
 using namespace synwave::control;
@@ -29,6 +30,7 @@ struct Bench {
     Config config = defaults();
     TransmitterTwin twin{config};
     Supervisor supervisor{config, twin};
+    ExampleProtection protection{twin, supervisor};
 
     void run(int ticks) {
         for (int i = 0; i < ticks; ++i) {
