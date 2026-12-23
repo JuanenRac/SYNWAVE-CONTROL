@@ -271,26 +271,32 @@ bool the_log_is_bounded() {
     return true;
 }
 
+// What a set of campaigns reached, so that a run that never gets on air cannot pass for a good one.
+struct Coverage {
+    int on_air_steps = 0;
+    std::uint32_t faults = 0;  // one bit per Fault
+};
+
 // Random injections and orders; the invariants have to hold at every step. Returns the log for the repeat check.
-bool campaign(std::uint32_t seed, std::vector<std::string>& trace) {
+bool campaign(std::uint32_t seed, std::vector<std::string>& trace, Coverage& coverage) {
     Bench bench;
     SeededRandom random(seed);
     Fault latched = Fault::None;
     for (int i = 0; i < 4000; ++i) {
-        const std::uint32_t pick = random.next() % 60;
+        const std::uint32_t pick = random.next() % 200;
         if (pick < 10) {
             kInjections[pick].inject(bench.plant);
-        } else if (pick < 30) {
+        } else if (pick < 110) {
             kInjections[pick % 10].remove(bench.plant);
-        } else if (pick == 30 || pick == 31) {
+        } else if (pick < 120) {
             bench.supervisor.request_start();
-        } else if (pick == 32 || pick == 33) {
+        } else if (pick < 140) {
             bench.supervisor.request_on_air();
-        } else if (pick == 34) {
+        } else if (pick < 150) {
             if (bench.supervisor.clear_fault()) {
                 latched = Fault::None;
             }
-        } else if (pick == 35 && random.next() % 4 == 0) {
+        } else if (pick == 150 && random.next() % 4 == 0) {
             bench.supervisor.request_stop();
         }
         bench.run(1);
@@ -301,6 +307,8 @@ bool campaign(std::uint32_t seed, std::vector<std::string>& trace) {
             CHECK(bench.supervisor.fault() == latched);
         }
         latched = bench.supervisor.fault();
+        coverage.on_air_steps += bench.supervisor.state() == State::OnAir ? 1 : 0;
+        coverage.faults |= 1u << static_cast<unsigned>(latched);
     }
     for (const Event& event : bench.supervisor.log()) {
         trace.push_back(std::to_string(event.tick) + " " + event.what);
@@ -309,12 +317,18 @@ bool campaign(std::uint32_t seed, std::vector<std::string>& trace) {
 }
 
 bool seeded_campaigns_keep_the_invariants_and_repeat() {
+    Coverage coverage;
     for (std::uint32_t seed = 1; seed <= 20; ++seed) {
         std::vector<std::string> first;
         std::vector<std::string> second;
-        CHECK(campaign(seed, first));
-        CHECK(campaign(seed, second));
+        CHECK(campaign(seed, first, coverage));
+        CHECK(campaign(seed, second, coverage));
         CHECK(!first.empty() && first == second);
+    }
+    CHECK(coverage.on_air_steps > 1000);
+    for (const Fault fault : {Fault::PaSensor, Fault::ReflectedPower, Fault::ForwardPower, Fault::PaOverTemperature,
+                              Fault::SupplyVoltage, Fault::SupplyCurrent}) {
+        CHECK((coverage.faults & (1u << static_cast<unsigned>(fault))) != 0);
     }
     return true;
 }
