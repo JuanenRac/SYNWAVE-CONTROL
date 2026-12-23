@@ -10,9 +10,9 @@ Flow: Services (requests) -> SYNWAVE-CONTROL (hardware abstraction) -> Devices (
 
 - `control_config.hpp` holds every tuned value (latencies, timeouts, retries, temperature limits, stage orders, the seed) and reads it from a `key = value` file; `tests/control_defaults.cfg` is the reference file. An unknown key, a bad value or inconsistent limits are refused.
 - `transmitter_twin.hpp` is a deterministic twin: three power stages (supply, exciter, power amplifier) with switching latency, the FPGA link that mutes the RF, a heartbeat, an interlock and one temperature sensor. A bench injects faults: heartbeat loss, open interlock, sensor dropout, stuck or out-of-range reading, cooling failure and stages that fail to start. The twin counts any stage switched out of order instead of hiding it.
-- `supervisor.hpp` brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in doubt. An unavailable reading is never read as a zero.
+- `supervisor.hpp` brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in doubt. Being on air takes two orders, arm and then activate, and a condition that clears never gives the RF back. An unavailable reading is never read as a zero.
 
-Scenarios covered by the host tests: start, on-air request, RF inhibit with hysteresis, interlock (running and starting), lost and briefly interrupted telemetry, sensor dropout (short and long), stuck and out-of-range sensor, cooling failure, start retries and their limit, a stage slower than its timeout, the order of the stop, refused starts and repeatability from a seed. Nothing here has run on hardware.
+Scenarios covered by the host tests: start, arming and activation, RF inhibit with hysteresis, interlock (running and starting), lost and briefly interrupted telemetry, sensor dropout (short and long), stuck and out-of-range sensor, cooling failure, start retries and their limit, a stage slower than its timeout, the order of the stop, refused starts and repeatability from a seed. Nothing here has run on hardware.
 
 ## Today
 

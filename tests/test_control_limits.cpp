@@ -47,9 +47,9 @@ struct Bench {
         }
     }
 
-    bool until_state(State wanted, int limit = 200) {
+    bool until_state(Seen wanted, int limit = 200) {
         for (int i = 0; i <= limit; ++i) {
-            if (supervisor.state() == wanted) {
+            if (seen(supervisor) == wanted) {
                 return true;
             }
             run(1);
@@ -88,6 +88,8 @@ static bool integer_keys_accept_their_minimum_and_refuse_one_less() {
     CHECK(refused_and_untouched("retry_backoff_ticks = 0\n"));
     CHECK(accepted("heartbeat_timeout_ticks = 1\n"));
     CHECK(refused_and_untouched("heartbeat_timeout_ticks = 0\n"));
+    CHECK(accepted("arm_validity_ticks = 1\n"));
+    CHECK(refused_and_untouched("arm_validity_ticks = 0\n"));
     CHECK(accepted("sensor_stale_ticks = 1\n"));
     CHECK(refused_and_untouched("sensor_stale_ticks = 0\n"));
     CHECK(accepted("sensor_stuck_ticks = 2\n"));
@@ -347,21 +349,21 @@ static bool the_twin_cannot_be_unmuted_with_the_interlock_open() {
 
 static bool requests_made_in_the_wrong_state_are_refused_and_change_nothing() {
     Bench bench;
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(!bench.supervisor.clear_fault());
     bench.supervisor.request_stop();
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     bench.run(5);
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.every_stage_off());
     CHECK(bench.supervisor.request_start());
     CHECK(!bench.supervisor.request_start());
-    CHECK(!bench.supervisor.request_on_air());
-    CHECK(bench.until_state(State::Ready));
+    CHECK(!arm_and_activate(bench.supervisor));
+    CHECK(bench.until_state(Seen::Ready));
     CHECK(!bench.supervisor.request_start());
     CHECK(!bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.request_on_air());
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(!bench.supervisor.request_start());
     CHECK(bench.twin.ordering_violations() == 0);
     return true;
@@ -372,35 +374,35 @@ static bool a_stop_while_starting_ends_off_with_nothing_left_on() {
     CHECK(bench.supervisor.request_start());
     bench.run(3);
     bench.supervisor.request_stop();
-    CHECK(bench.supervisor.state() == State::ShuttingDown);
+    CHECK(seen(bench.supervisor) == Seen::ShuttingDown);
     CHECK(bench.twin.muted());
-    CHECK(bench.until_state(State::Off));
+    CHECK(bench.until_state(Seen::Off));
     CHECK(bench.every_stage_off());
     CHECK(bench.supervisor.fault() == Fault::None);
     CHECK(bench.twin.ordering_violations() == 0);
     // And it can start again afterwards.
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Ready));
+    CHECK(bench.until_state(Seen::Ready));
     return true;
 }
 
 static bool a_latched_fault_refuses_a_start_until_it_is_cleared_and_the_cause_has_to_be_gone() {
     Bench bench;
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Ready));
+    CHECK(bench.until_state(Seen::Ready));
     bench.twin.set_interlock(false);
-    CHECK(bench.until_state(State::Faulted));
+    CHECK(bench.until_state(Seen::Faulted));
     CHECK(bench.supervisor.fault() == Fault::Interlock);
     CHECK(!bench.supervisor.request_start());
     CHECK(!bench.supervisor.clear_fault());
     bench.run(5);
     CHECK(!bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.state() == State::Faulted);
+    CHECK(seen(bench.supervisor) == Seen::Faulted);
     bench.twin.set_interlock(true);
     bench.run(2);
     CHECK(bench.supervisor.clear_fault());
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.twin.muted());
     return true;
 }
@@ -409,7 +411,7 @@ static bool no_retries_means_the_first_failed_start_is_a_fault() {
     Bench bench("max_start_retries = 0\n");
     bench.twin.fail_next_starts(Stage::Psu, 1);
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Faulted));
+    CHECK(bench.until_state(Seen::Faulted));
     CHECK(bench.supervisor.fault() == Fault::StageFailure);
     CHECK(bench.supervisor.retries_used() == 0);
     CHECK(bench.every_stage_off());
@@ -422,7 +424,7 @@ static bool the_last_allowed_retry_can_still_succeed_and_one_more_failure_is_a_f
         Bench bench("max_start_retries = 2\n");
         bench.twin.fail_next_starts(Stage::Exciter, 2);
         CHECK(bench.supervisor.request_start());
-        CHECK(bench.until_state(State::Ready));
+        CHECK(bench.until_state(Seen::Ready));
         CHECK(bench.supervisor.retries_used() == 2);
         CHECK(bench.supervisor.fault() == Fault::None);
         CHECK(bench.twin.stage_on(Stage::Pa));
@@ -431,7 +433,7 @@ static bool the_last_allowed_retry_can_still_succeed_and_one_more_failure_is_a_f
         Bench bench("max_start_retries = 2\n");
         bench.twin.fail_next_starts(Stage::Exciter, 3);
         CHECK(bench.supervisor.request_start());
-        CHECK(bench.until_state(State::Faulted));
+        CHECK(bench.until_state(Seen::Faulted));
         CHECK(bench.supervisor.fault() == Fault::StageFailure);
         CHECK(bench.supervisor.retries_used() == 2);
         CHECK(bench.every_stage_off());
@@ -444,29 +446,29 @@ static bool on_air_is_refused_when_the_sensor_is_not_usable_or_too_hot() {
     {
         Bench bench;
         CHECK(bench.supervisor.request_start());
-        CHECK(bench.until_state(State::Ready));
+        CHECK(bench.until_state(Seen::Ready));
         bench.twin.inject_sensor_fault(SensorFault::Dropout);
         bench.run(1);
-        CHECK(!bench.supervisor.request_on_air());
+        CHECK(!arm_and_activate(bench.supervisor));
         CHECK(bench.twin.muted());
         bench.twin.inject_sensor_fault(SensorFault::None);
         bench.run(1);
-        CHECK(bench.supervisor.request_on_air());
+        CHECK(arm_and_activate(bench.supervisor));
     }
     {
         // The inhibit limit sits just above the ambient: still cool enough to go on air.
         Bench bench("temp_release_c = 30.2\ntemp_inhibit_c = 30.4\ntemp_trip_c = 85\n");
         CHECK(bench.supervisor.request_start());
-        CHECK(bench.until_state(State::Ready));
+        CHECK(bench.until_state(Seen::Ready));
         bench.run(1);
-        CHECK(bench.supervisor.request_on_air());
+        CHECK(arm_and_activate(bench.supervisor));
     }
     {
         Bench bench("temp_release_c = 25\ntemp_inhibit_c = 29.9\ntemp_trip_c = 85\n");
         CHECK(bench.supervisor.request_start());
-        CHECK(bench.until_state(State::Ready));
+        CHECK(bench.until_state(Seen::Ready));
         bench.run(1);
-        CHECK(!bench.supervisor.request_on_air());
+        CHECK(!arm_and_activate(bench.supervisor));
         CHECK(bench.twin.muted());
     }
     return true;
@@ -492,7 +494,7 @@ RandomRun random_run(std::uint32_t seed, int ticks) {
         bool asked = false;
         switch (choice.next() % 120u) {
             case 0: bench.supervisor.request_start(); break;
-            case 1: asked = bench.supervisor.request_on_air(); break;
+            case 1: asked = arm_and_activate(bench.supervisor); break;
             case 2: bench.supervisor.request_stop(); break;
             case 3: bench.supervisor.clear_fault(); break;
             case 4: bench.twin.set_interlock(false); break;
@@ -506,15 +508,17 @@ RandomRun random_run(std::uint32_t seed, int ticks) {
             case 12: bench.twin.inject_sensor_fault(SensorFault::Stuck); break;
             case 13: bench.twin.inject_sensor_fault(SensorFault::OutOfRange); break;
             case 14: bench.twin.fail_next_starts(Stage::Exciter, 1); break;
+            case 15: bench.supervisor.request_arm(); break;
+            case 16: asked = bench.supervisor.activate(bench.supervisor.arm_id()); break;
             default: break;
         }
         bench.run(1);
-        const State state = bench.supervisor.state();
+        const Seen state = seen(bench.supervisor);
         result.states_seen_mask |= 1 << static_cast<int>(state);
         if (was_muted && !bench.twin.muted() && !asked) {
             result.rf_returned_unasked = true;
         }
-        if (!bench.twin.muted() && state != State::OnAir) {
+        if (!bench.twin.muted() && state != Seen::OnAir) {
             result.rf_outside_on_air = true;
         }
         result.fingerprint = (result.fingerprint ^ static_cast<std::uint64_t>(state)) * 1099511628211ull;
@@ -534,7 +538,7 @@ static bool random_faults_never_leave_the_rf_on_outside_on_air_and_never_break_t
         CHECK(!run.rf_returned_unasked);
         CHECK(run.ordering_violations == 0);
         // The run really moved: it was started and it met at least one fault.
-        CHECK((run.states_seen_mask & (1 << static_cast<int>(State::Starting))) != 0);
+        CHECK((run.states_seen_mask & (1 << static_cast<int>(Seen::Starting))) != 0);
     }
     return true;
 }

@@ -21,7 +21,7 @@ The states and the order of the stages are those of the supervisor. The next sta
 | `supply_current` | current above its limit |
 | `pa_sensor` | impossible numbers at once; missing, saturated or repeated samples after `reading_stale_ticks` |
 
-A single missing sample on air mutes the RF without latching; the RF returns only with a new order.
+A single missing sample armed or on air mutes and disarms without latching; the RF returns only with a new arming and activation.
 
 ## Foldback
 
@@ -29,7 +29,7 @@ On air the drive starts at `foldback_min_percent` and moves `foldback_step_perce
 
 ## Reset
 
-`clear_fault()` needs a readable sample within the release limits, besides the other conditions of the supervisor. It leaves the transmitter off and muted: starting and going on air are new, separate orders. A cause that only exists with power on, such as a bad antenna, cannot be read while off; it trips again on the next attempt.
+`clear_fault()` needs a readable sample within the release limits, besides the other conditions of the supervisor. It leaves the transmitter disarmed and muted: starting, arming and activating are new, separate orders. A cause that only exists with power on, such as a bad antenna, cannot be read while off; it trips again on the next attempt.
 
 ## Event log
 

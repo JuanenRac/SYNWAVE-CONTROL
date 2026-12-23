@@ -31,3 +31,30 @@ struct ExampleProtection {
         supervisor.attach_protection(plant, example_limits());
     }
 };
+
+// The transmitter state and the power stages read together, so that a scenario can ask for one thing.
+enum class Seen { Off, Starting, Ready, Armed, OnAir, ShuttingDown, Faulted };
+
+inline Seen seen(const synwave::control::Supervisor& supervisor) {
+    using synwave::control::PaStages;
+    using synwave::control::TxState;
+    if (supervisor.pa_stages() == PaStages::ShuttingDown) {
+        return Seen::ShuttingDown;
+    }
+    switch (supervisor.state()) {
+        case TxState::FaultLatched: return Seen::Faulted;
+        case TxState::ArmedMuted: return Seen::Armed;
+        case TxState::TxActive: return Seen::OnAir;
+        default: break;
+    }
+    switch (supervisor.pa_stages()) {
+        case PaStages::Starting: return Seen::Starting;
+        case PaStages::Up: return Seen::Ready;
+        default: return Seen::Off;
+    }
+}
+
+// The two orders it takes to be on air, one after the other.
+inline bool arm_and_activate(synwave::control::Supervisor& supervisor) {
+    return supervisor.activate(supervisor.request_arm());
+}

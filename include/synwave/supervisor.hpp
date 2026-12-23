@@ -15,11 +15,13 @@
 #include "synwave/holdover.hpp"
 #include "synwave/mute_feedback.hpp"
 #include "synwave/protection.hpp"
+#include "synwave/transmitter_state.hpp"
 #include "synwave/transmitter_twin.hpp"
 
 namespace synwave::control {
 
-enum class State { Off, Starting, Ready, OnAir, ShuttingDown, Faulted };
+// The power stages as a whole. It is not the state of the transmitter: that is TxState (transmitter_state.hpp).
+enum class PaStages { Off, Starting, Up, ShuttingDown };
 
 enum class Fault {
     None, Interlock, TelemetryLost, SensorFault, OverTemperature, StageFailure, MuteFeedbackMismatch,
@@ -52,7 +54,13 @@ enum class MuteResult { Confirmed, Unconfirmed, NotMuted };
 
 // Brings the stages up and down in the configured order and keeps the RF muted whenever something it relies on is in
 // doubt: an open interlock, a silent heartbeat, a sensor that is missing, stuck or out of range, a temperature that
-// is too high, or a protection of the power amplifier, its supply or the RF measurement (protection.hpp). It never asks for the RF on its own: only request_on_air() does. Every limit comes from the Config. It talks to the hardware only through the twin's interface.
+// is too high, or a protection of the power amplifier, its supply or the RF measurement (protection.hpp). It never gives the RF on its own: that takes two orders,
+// request_arm() and then activate() with the id of that arming. Every limit comes from the Config. It talks to the
+// hardware only through the twin's interface.
+//
+// state() is one of the canonical states. This supervisor uses DISARMED_READY, ARMED_MUTED, TX_ACTIVE and
+// FAULT_LATCHED; start up, configuration, ARM_PENDING and RECOVERY_CHECK (both checked inside the call here) belong
+// to Transmitter. Switching the amplifier stages on and off is not a transmitter state: see pa_stages().
 class Supervisor {
 public:
     Supervisor(const Config& config, TransmitterTwin& twin)
@@ -64,14 +72,14 @@ public:
     void attach_mute_feedback(StatusRegisters& registers) { feedback_ = &registers; }
 
     // With an account attached, a new order needs what it allows for the profile, and a transmission past its holdover
-    // limit goes back to Ready, muted, without a latched fault. Without one, a profile that needs a reference is never
+    // limit is disarmed, muted, without a latched fault. Without one, a profile that needs a reference is never
     // given the RF. The account must outlive the supervisor.
     void attach_holdover(const HoldoverAccount& account) { holdover_ = &account; }
 
     // Power amplifier, supply and RF protections (protection.hpp). Only while off. Without them, or with limits that
     // were not loaded from a file, no power stage is started. The plant must outlive the supervisor.
     bool attach_protection(PaPlant& plant, const ProtectionLimits& limits) {
-        if (state_ != State::Off) {
+        if (fault_ != Fault::None || pa_stages_ != PaStages::Off) {
             return false;
         }
         plant_ = &plant;
@@ -82,41 +90,45 @@ public:
         return true;
     }
 
-    // Drive given to the power amplifier: zero unless on air.
+    // Drive given to the power amplifier: zero unless in TX_ACTIVE.
     int drive_percent() const { return drive_; }
 
     // What happened, oldest first, stamped with the supervision step. Only the latest kLogCapacity entries are kept.
     static constexpr std::size_t kLogCapacity = 256;
     const std::vector<Event>& log() const { return log_; }
 
-    // Only while off or ready: changing the profile on air means stopping and ordering the RF again.
+    // Only disarmed, with the stages off or up: changing the profile means arming and activating again.
     bool set_profile(const Profile& profile) {
-        if (state_ != State::Off && state_ != State::Ready) {
+        if (state() != TxState::DisarmedReady || (pa_stages_ != PaStages::Off && pa_stages_ != PaStages::Up)) {
             return false;
         }
         profile_ = profile;
         return true;
     }
 
-    // True from a stop by the holdover limit until a new order is accepted.
+    // True from a stop by the holdover limit until a new activation is accepted.
     bool stopped_by_holdover() const { return holdover_stop_; }
 
-    State state() const { return state_; }
+    // A latched fault reads FAULT_LATCHED, also while the stages are still going down.
+    TxState state() const { return fault_ != Fault::None ? TxState::FaultLatched : tx_; }
+    PaStages pa_stages() const { return pa_stages_; }
+    // The id of the arming in force, or 0.
+    std::uint32_t arm_id() const { return tx_ == TxState::ArmedMuted ? arm_id_ : 0; }
     Fault fault() const { return fault_; }
-    // True from an automatic inhibit until a new request for the RF is accepted, a stop or a fault.
+    // True from an automatic inhibit until a new activation is accepted, a stop or a fault.
     bool rf_inhibited() const { return inhibited_; }
     int retries_used() const { return retries_; }
     int inhibit_count() const { return inhibit_count_; }
 
     // Refused unless the transmitter is off, free of a latched fault, the interlock is closed and the telemetry alive.
     bool request_start() {
-        if (state_ != State::Off || !twin_.interlock_closed() || silent_ > 0 || !protection_allows_power()) {
+        if (fault_ != Fault::None || pa_stages_ != PaStages::Off || !twin_.interlock_closed() || silent_ > 0 || !protection_allows_power()) {
             note("start refused");
             return false;
         }
         note("start accepted");
         rail_good_ = false;
-        state_ = State::Starting;
+        pa_stages_ = PaStages::Starting;
         index_ = 0;
         attempts_ = 0;
         retries_ = 0;
@@ -124,19 +136,33 @@ public:
         return true;
     }
 
-    // Only from Ready, with the heartbeat alive, a usable reading below the inhibit limit and a link that agrees. After
-    // an automatic inhibit the reading also has to be back at the release limit (hysteresis). After a mute or a trip for
-    // temperature that limit holds even across a stop, a new start or a cleared fault.
-    bool request_on_air() {
-        if (state_ != State::Ready || silent_ > 0 || !usable_ || !silence_confirmed_by_feedback() || !protection_allows_rf() ||
-            !reference_allows_an_order() ||
-            reading_.celsius >= config_.temp_inhibit_c ||
-            ((inhibited_ || overheated_) && reading_.celsius > config_.temp_release_c)) {
-            note("on air refused");
+    // The first order, only from DISARMED_READY with the stages up, the heartbeat alive, a usable reading below the
+    // inhibit limit and a link that agrees. After an automatic inhibit the reading also has to be back at the release
+    // limit (hysteresis); after a mute or a trip for temperature that limit holds even across a stop, a new start or a
+    // cleared fault. It gives no RF. Returns the id of the arming, or 0 when refused. The arming lasts
+    // `arm_validity_ticks` and is cancelled by anything that would have refused it.
+    std::uint32_t request_arm() {
+        if (state() != TxState::DisarmedReady || pa_stages_ != PaStages::Up || !rf_conditions_met()) {
+            note("arm refused");
+            return 0;
+        }
+        arm_id_ = ++arms_ == 0 ? ++arms_ : arms_;
+        armed_steps_ = 0;
+        tx_ = TxState::ArmedMuted;
+        note("armed");
+        return arm_id_;
+    }
+
+    // The second order, with the id of the arming it refers to. An id is used once. The conditions are asked again; if
+    // one is not met the arming is cancelled.
+    bool activate(std::uint32_t arm_id) {
+        if (state() != TxState::ArmedMuted || arm_id == 0 || arm_id != arm_id_) {
+            note("activate refused");
             return false;
         }
-        if (!twin_.request_unmute()) {
-            note("on air refused");
+        if (!rf_conditions_met() || !twin_.request_unmute()) {
+            note("activate refused");
+            disarm();
             return false;
         }
         note("on air");
@@ -144,31 +170,34 @@ public:
         inhibited_ = false;
         overheated_ = false;
         holdover_stop_ = false;
-        state_ = State::OnAir;
+        arm_id_ = 0;
+        tx_ = TxState::TxActive;
         return true;
     }
 
-    // Mute first, then switch the stages off in the configured order.
+    // Disarm and mute first, then switch the stages off in the configured order.
     void request_stop() {
-        if (state_ == State::Starting || state_ == State::Ready || state_ == State::OnAir) {
+        if (fault_ == Fault::None && (pa_stages_ == PaStages::Starting || pa_stages_ == PaStages::Up)) {
             twin_.mute();
             set_drive(0);
+            disarm();
             inhibited_ = false;
             note("stop ordered");
             begin_shutdown();
         }
     }
 
-    // Takes the RF off, in any state, and never puts it back: from OnAir it returns to Ready, muted, until a new
-    // request_on_air(). The stages stay as they are (request_stop() switches them off). Asking twice is harmless.
+    // Takes the RF off, in any state, and never puts it back: armed or on air it returns to DISARMED_READY, muted, until
+    // a new request_arm() and activate(). The stages stay as they are (request_stop() switches them off). Asking twice is
+    // harmless.
     MuteResult request_mute() {
         twin_.mute();
         set_drive(0);
         note("mute ordered");
-        if (state_ == State::OnAir) {
-            state_ = State::Ready;
+        if (tx_ == TxState::TxActive) {
             inhibited_ = false;
         }
+        disarm();
         if (!twin_.muted()) {
             return MuteResult::NotMuted;
         }
@@ -176,9 +205,10 @@ public:
     }
 
     // A latched fault is cleared only when its cause is gone: interlock closed, heartbeat alive, sensor usable and cool,
-    // and the power amplifier readable, cool and within its release limits. It never gives the RF or starts a stage.
+    // and the power amplifier readable, cool and within its release limits. It ends disarmed at most: it never arms,
+    // gives the RF or starts a stage.
     bool clear_fault() {
-        if (state_ != State::Faulted) {
+        if (fault_ == Fault::None || pa_stages_ == PaStages::ShuttingDown) {
             return false;
         }
         if (!twin_.interlock_closed() || silent_ > 0 || !usable_ || same_ >= config_.sensor_stuck_ticks ||
@@ -191,7 +221,8 @@ public:
         unconfirmed_ = 0;
         const bool up = twin_.stage_on(Stage::Psu) && twin_.stage_on(Stage::Exciter) && twin_.stage_on(Stage::Pa);
         fault_ = Fault::None;
-        state_ = up ? State::Ready : State::Off;
+        disarm();
+        pa_stages_ = up ? PaStages::Up : PaStages::Off;
         return true;
     }
 
@@ -199,30 +230,30 @@ public:
     void step() {
         ++steps_;
         observe();
-        switch (state_) {
-            case State::Starting:
-            case State::Ready:
-            case State::OnAir:
-                if (supervise()) {
+        switch (pa_stages_) {
+            case PaStages::Starting:
+            case PaStages::Up:
+                if (fault_ != Fault::None || supervise()) {
                     break;
                 }
-                if (state_ == State::Starting) {
+                if (pa_stages_ == PaStages::Starting) {
                     advance_start();
-                } else if (state_ == State::OnAir) {
+                } else if (tx_ == TxState::TxActive) {
                     manage_inhibit();
                     manage_holdover();
                     manage_foldback();
+                } else if (tx_ == TxState::ArmedMuted) {
+                    manage_armed();
                 }
                 break;
-            case State::ShuttingDown:
+            case PaStages::ShuttingDown:
                 advance_shutdown();
                 break;
-            case State::Off:
-            case State::Faulted:
+            case PaStages::Off:
                 break;
         }
         check_mute_feedback();
-        if (state_ != State::OnAir) {
+        if (tx_ != TxState::TxActive) {
             set_drive(0);
         }
     }
@@ -239,7 +270,7 @@ private:
             twin_.mute();
             holdover_stop_ = true;
             note("holdover limit");
-            state_ = State::Ready;
+            disarm();
         }
     }
 
@@ -257,14 +288,14 @@ private:
         if (fault_ == Fault::MuteFeedbackMismatch || ++unconfirmed_ <= config_.mute_confirm_ticks) {
             return;
         }
+        const bool already_latched = fault_ != Fault::None;
         fault_ = Fault::MuteFeedbackMismatch;
         note(std::string("fault ") + fault_name(fault_));
         inhibited_ = false;
         twin_.mute();
-        if (state_ == State::Starting || state_ == State::Ready || state_ == State::OnAir) {
+        disarm();
+        if (!already_latched && (pa_stages_ == PaStages::Starting || pa_stages_ == PaStages::Up)) {
             begin_shutdown();
-        } else if (state_ == State::Off) {
-            state_ = State::Faulted;
         }
     }
 
@@ -350,7 +381,7 @@ private:
     // Less drive while the reflected power or the temperature is high, more only once both are back at their release
     // limits. In between the drive holds.
     void manage_foldback() {
-        if (plant_ == nullptr || state_ != State::OnAir || pa_bad_ > 0) {
+        if (plant_ == nullptr || tx_ != TxState::TxActive || pa_bad_ > 0) {
             return;
         }
         int next = drive_;
@@ -373,7 +404,7 @@ private:
             return true;
         }
         if (silent_ >= config_.heartbeat_timeout_ticks) {
-            raise(Fault::TelemetryLost, state_ == State::Starting);
+            raise(Fault::TelemetryLost, pa_stages_ == PaStages::Starting);
             return true;
         }
         if (pa_up && (bad_ >= config_.sensor_stale_ticks || same_ >= config_.sensor_stuck_ticks)) {
@@ -401,16 +432,15 @@ private:
         inhibited_ = false;
         twin_.mute();
         set_drive(0);
+        disarm();
         if (shutdown) {
             begin_shutdown();
-        } else {
-            state_ = State::Faulted;
         }
     }
 
     void begin_shutdown() {
         rail_good_ = false;
-        state_ = State::ShuttingDown;
+        pa_stages_ = PaStages::ShuttingDown;
         shutdown_index_ = 0;
     }
 
@@ -426,7 +456,7 @@ private:
             }
             ++shutdown_index_;
         }
-        state_ = fault_ == Fault::None ? State::Off : State::Faulted;
+        pa_stages_ = PaStages::Off;
         note("stages off");
     }
 
@@ -444,7 +474,7 @@ private:
 
     void advance_start() {
         if (index_ >= config_.startup_order.size()) {
-            state_ = State::Ready;
+            pa_stages_ = PaStages::Up;
             return;
         }
         const Stage stage = config_.startup_order[index_];
@@ -461,7 +491,7 @@ private:
                     attempts_ = 0;
                     phase_ = Phase::Command;
                     if (index_ >= config_.startup_order.size()) {
-                        state_ = State::Ready;
+                        pa_stages_ = PaStages::Up;
                         note("ready");
                     }
                 } else if (twin_.stage_on(stage)) {
@@ -487,17 +517,53 @@ private:
         }
     }
 
-    // Mute when the temperature is high or the reading is in doubt, or when the link muted on its own (a short heartbeat
-    // gap), and go back to Ready: the RF returns only through a new request_on_air().
+    // Whether arming, or activating, would be accepted now.
+    bool rf_conditions_met() {
+        return silent_ == 0 && twin_.interlock_closed() && usable_ && silence_confirmed_by_feedback() &&
+               protection_allows_rf() && reference_allows_an_order() && reading_.celsius < config_.temp_inhibit_c &&
+               (!(inhibited_ || overheated_) || reading_.celsius <= config_.temp_release_c);
+    }
+
+    void disarm() {
+        tx_ = TxState::DisarmedReady;
+        arm_id_ = 0;
+    }
+
+    bool too_hot() const { return usable_ && reading_.celsius >= config_.temp_inhibit_c; }
+    bool readings_in_doubt() const { return !usable_ || too_hot() || (plant_ != nullptr && pa_bad_ > 0); }
+
+    // Mute and disarm: the RF returns only through a new request_arm() and activate().
+    void inhibit() {
+        inhibited_ = true;
+        note("rf inhibited");
+        overheated_ = overheated_ || too_hot();
+        ++inhibit_count_;
+        twin_.mute();
+        disarm();
+    }
+
+    // On air: inhibit when the temperature is high or a reading is in doubt, or when the link muted on its own (a short
+    // heartbeat gap).
     void manage_inhibit() {
-        const bool hot = usable_ && reading_.celsius >= config_.temp_inhibit_c;
-        if (!usable_ || hot || twin_.muted() || (plant_ != nullptr && pa_bad_ > 0)) {
-            inhibited_ = true;
-            note("rf inhibited");
-            overheated_ = overheated_ || hot;
-            ++inhibit_count_;
-            twin_.mute();
-            state_ = State::Ready;
+        if (readings_in_doubt() || twin_.muted()) {
+            inhibit();
+        }
+    }
+
+    // Armed and muted: what would refuse the arming cancels it, and so does time.
+    void manage_armed() {
+        manage_holdover();
+        if (tx_ != TxState::ArmedMuted) {
+            return;
+        }
+        if (readings_in_doubt()) {
+            inhibit();
+        } else if (!rf_conditions_met()) {
+            note("arm cancelled");
+            disarm();
+        } else if (++armed_steps_ > config_.arm_validity_ticks) {
+            note("arm expired");
+            disarm();
         }
     }
 
@@ -518,7 +584,11 @@ private:
     const HoldoverAccount* holdover_ = nullptr;
     Profile profile_{};
     bool holdover_stop_ = false;
-    State state_ = State::Off;
+    TxState tx_ = TxState::DisarmedReady;  // DisarmedReady, ArmedMuted or TxActive; a fault is in fault_
+    PaStages pa_stages_ = PaStages::Off;
+    std::uint32_t arms_ = 0;
+    std::uint32_t arm_id_ = 0;
+    int armed_steps_ = 0;
     Fault fault_ = Fault::None;
     Phase phase_ = Phase::Command;
     Reading reading_{};
@@ -527,7 +597,7 @@ private:
     bool have_last_ = false;
     bool usable_ = false;
     bool inhibited_ = false;
-    bool overheated_ = false;  // only an accepted request_on_air() clears it
+    bool overheated_ = false;  // only an accepted activate() clears it
     std::size_t index_ = 0;
     std::size_t shutdown_index_ = 0;
     int silent_ = 0;
