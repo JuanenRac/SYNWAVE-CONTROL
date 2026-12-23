@@ -13,6 +13,7 @@
 #include <limits>
 #include <string>
 
+#include "protection_support.hpp"
 #include "test_support.hpp"
 
 using namespace synwave::control;
@@ -155,6 +156,7 @@ struct Bench {
     Config config = defaults();
     TransmitterTwin twin{config};
     Supervisor supervisor{config, twin};
+    ExampleProtection protection{twin, supervisor};
     HoldoverAccount holdover{example_limits()};
 
     Bench() { supervisor.attach_holdover(holdover); }
@@ -219,6 +221,7 @@ bool a_profile_that_needs_a_reference_is_refused_without_an_account() {
     const Config config = defaults();
     TransmitterTwin twin{config};
     Supervisor supervisor{config, twin};
+    ExampleProtection protection{twin, supervisor};
     CHECK(supervisor.set_profile(kDab));
     CHECK(supervisor.request_start());
     for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {

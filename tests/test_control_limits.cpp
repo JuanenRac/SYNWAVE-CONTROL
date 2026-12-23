@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "protection_support.hpp"
 #include "test_support.hpp"
 
 using namespace synwave::control;
@@ -34,6 +35,7 @@ struct Bench {
     Config config;
     TransmitterTwin twin;
     Supervisor supervisor;
+    ExampleProtection protection{twin, supervisor};
 
     explicit Bench(const std::string& overrides = "")
         : config(make_config(overrides)), twin(config), supervisor(config, twin) {}
