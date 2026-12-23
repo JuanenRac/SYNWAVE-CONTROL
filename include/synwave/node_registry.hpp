@@ -5,6 +5,7 @@
 // =============================================================================
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -60,6 +61,25 @@ struct NodeInfo {
 };
 
 enum class EnrolResult { Enrolled, NotAuthorised, NotHeard, AlreadyEnrolled, AddressConflict, FingerprintMismatch, Full };
+
+// A node the amplifier profile of the installation expects: its place and its kind.
+struct ExpectedNode {
+    std::string id;
+    NodeKind kind = NodeKind::PowerAmplifier;
+};
+
+enum class ProfileProblem {
+    Missing,      // expected and not heard
+    NotEnrolled,  // expected and heard, but nobody enrolled it
+    WrongKind,    // another kind of node at that place
+    NotHealthy,   // enrolled, heard and not online: fault, replaced or conflict
+    Unexpected    // heard or enrolled and not in the profile
+};
+
+struct ProfileFinding {
+    std::string id;
+    ProfileProblem problem = ProfileProblem::Missing;
+};
 
 class NodeRegistry {
 public:
@@ -154,6 +174,36 @@ public:
             }
         }
         return true;
+    }
+
+    // What differs between the nodes and the profile: expected places first, in the order given (the first entry of a
+    // place counts), then the unexpected ones. Empty means they agree. It can only be a reason not to arm; empty grants
+    // nothing.
+    std::vector<ProfileFinding> compare_with(const std::vector<ExpectedNode>& expected) const {
+        const std::vector<NodeInfo> list = nodes();
+        std::vector<ProfileFinding> findings;
+        std::set<std::string> wanted;
+        for (const ExpectedNode& want : expected) {
+            if (!wanted.insert(want.id).second) {
+                continue;
+            }
+            const auto node = std::find_if(list.begin(), list.end(), [&want](const NodeInfo& info) { return info.id == want.id; });
+            if (node == list.end() || node->status == NodeStatus::Silent) {
+                findings.push_back(ProfileFinding{want.id, ProfileProblem::Missing});
+            } else if (node->kind != want.kind) {
+                findings.push_back(ProfileFinding{want.id, ProfileProblem::WrongKind});
+            } else if (!node->enrolled) {
+                findings.push_back(ProfileFinding{want.id, ProfileProblem::NotEnrolled});
+            } else if (node->status != NodeStatus::Online) {
+                findings.push_back(ProfileFinding{want.id, ProfileProblem::NotHealthy});
+            }
+        }
+        for (const NodeInfo& node : list) {
+            if (wanted.count(node.id) == 0) {
+                findings.push_back(ProfileFinding{node.id, ProfileProblem::Unexpected});
+            }
+        }
+        return findings;
     }
 
 private:

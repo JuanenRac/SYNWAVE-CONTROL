@@ -128,6 +128,48 @@ bool the_lists_are_bounded() {
     return true;
 }
 
+bool has(const std::vector<ProfileFinding>& findings, const std::string& id, ProfileProblem problem) {
+    for (const ProfileFinding& finding : findings) {
+        if (finding.id == id && finding.problem == problem) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool the_nodes_are_compared_with_the_profile() {
+    NodeRegistry registry(3);
+    CHECK(registry.compare_with({}).empty());
+    const std::vector<ExpectedNode> profile{{"pa-1", NodeKind::PowerAmplifier}, {"supply-1", NodeKind::PowerSupply}};
+    CHECK(registry.compare_with(profile).size() == 2);
+    CHECK(has(registry.compare_with(profile), "pa-1", ProfileProblem::Missing));
+
+    registry.announce(kAmplifier);
+    registry.announce(kSupply);
+    CHECK(has(registry.compare_with(profile), "pa-1", ProfileProblem::NotEnrolled));
+    registry.enrol("pa-1", "a1a1a1a1", "admin");
+    registry.enrol("supply-1", "c3c3c3c3", "admin");
+    CHECK(registry.compare_with(profile).empty());
+    CHECK(registry.compare_with({{"pa-1", NodeKind::PowerAmplifier}, {"pa-1", NodeKind::FanBoard}, {"supply-1", NodeKind::PowerSupply}}).empty());
+
+    CHECK(has(registry.compare_with({{"pa-1", NodeKind::FanBoard}}), "pa-1", ProfileProblem::WrongKind));
+    CHECK(has(registry.compare_with({{"pa-1", NodeKind::FanBoard}}), "supply-1", ProfileProblem::Unexpected));
+
+    NodeAnnouncement failing = kAmplifier;
+    failing.fault = true;
+    registry.announce(failing);
+    CHECK(has(registry.compare_with(profile), "pa-1", ProfileProblem::NotHealthy));
+    registry.announce(NodeAnnouncement{"fans-1", NodeKind::FanBoard, "d4d4d4d4", false});
+    CHECK(has(registry.compare_with(profile), "fans-1", ProfileProblem::Unexpected));
+
+    for (int i = 0; i < 4; ++i) {
+        registry.tick();
+    }
+    CHECK(has(registry.compare_with(profile), "pa-1", ProfileProblem::Missing));
+    CHECK(has(registry.compare_with(profile), "supply-1", ProfileProblem::Missing));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +181,7 @@ int main() {
         {"removal_needs_an_authorisation_and_the_node_is_discovered_again", removal_needs_an_authorisation_and_the_node_is_discovered_again},
         {"only_a_full_and_healthy_set_stops_being_a_reason_to_hold_back", only_a_full_and_healthy_set_stops_being_a_reason_to_hold_back},
         {"the_lists_are_bounded", the_lists_are_bounded},
+        {"the_nodes_are_compared_with_the_profile", the_nodes_are_compared_with_the_profile},
     }) == 0
                ? 0
                : 1;
