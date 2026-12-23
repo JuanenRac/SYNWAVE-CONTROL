@@ -22,4 +22,6 @@ A condition counts only while its latest reading is true and not older than its 
 
 ## Relation with the stage supervisor
 
-`supervisor.hpp` still sequences the power stages of the amplifier with its own six states. The two are not connected yet.
+`supervisor.hpp` sequences the power stages of the amplifier and reports the same states. It uses `DISARMED_READY`, `ARMED_MUTED`, `TX_ACTIVE` and `FAULT_LATCHED`; start up and configuration are not its job, and it checks the conditions of `ARM_PENDING` and of a recovery inside the call, so `ARM_PENDING` and `RECOVERY_CHECK` are never seen. Switching the stages on and off is not a transmitter state: `pa_stages()` reads `Off`, `Starting`, `Up` or `ShuttingDown`. The two pieces of logic are not connected to each other yet.
+
+Being on air takes the same two orders: `request_arm()`, which needs the stages up and returns an id, and `activate(id)`. The arming lasts `arm_validity_ticks` and is cancelled by a mute, a stop, a fault or anything that would have refused it. After a thermal mute the supervisor is disarmed: cooling down gives nothing back.

@@ -70,10 +70,10 @@ struct Bench {
         if (!supervisor.request_start()) {
             return false;
         }
-        for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
+        for (int i = 0; i < 200 && seen(supervisor) != Seen::Ready; ++i) {
             run(1);
         }
-        return supervisor.state() == State::Ready;
+        return seen(supervisor) == Seen::Ready;
     }
 };
 
@@ -98,13 +98,13 @@ bool the_three_readings_must_agree() {
 bool a_healthy_run_latches_nothing() {
     Bench bench;
     CHECK(bench.start());
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     bench.run(20);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(seen(bench.supervisor) == Seen::OnAir);
     CHECK(bench.supervisor.request_mute() == MuteResult::Confirmed);
     bench.run(20);
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     CHECK(!bench.twin.rf_active());
     return true;
 }
@@ -113,7 +113,7 @@ bool a_disagreement_is_latched_after_the_deadline_and_stops_the_transmitter() {
     for (int reading = 0; reading < 4; ++reading) {
         Bench bench;
         CHECK(bench.start());
-        CHECK(bench.supervisor.request_on_air());
+        CHECK(arm_and_activate(bench.supervisor));
         bench.run(2);
         bench.feedback.permission_stuck = reading == 0;
         bench.feedback.detector_stuck_low = reading == 1;
@@ -125,10 +125,10 @@ bool a_disagreement_is_latched_after_the_deadline_and_stops_the_transmitter() {
         bench.run(1);
         CHECK(bench.supervisor.fault() == Fault::MuteFeedbackMismatch);
         bench.run(40);
-        CHECK(bench.supervisor.state() == State::Faulted);
+        CHECK(seen(bench.supervisor) == Seen::Faulted);
         CHECK(!bench.twin.stage_on(Stage::Pa));
         CHECK(bench.twin.ordering_violations() == 0);
-        CHECK(!bench.supervisor.request_on_air());
+        CHECK(!arm_and_activate(bench.supervisor));
         CHECK(!bench.supervisor.request_start());
     }
     return true;
@@ -138,7 +138,7 @@ bool the_latch_needs_the_cause_gone_and_a_clear_and_never_returns_the_rf() {
     Bench bench;
     bench.feedback.detector_stuck_low = true;
     bench.run(bench.config.mute_confirm_ticks + 1);
-    CHECK(bench.supervisor.state() == State::Faulted);
+    CHECK(seen(bench.supervisor) == Seen::Faulted);
     CHECK(bench.supervisor.fault() == Fault::MuteFeedbackMismatch);
     CHECK(!bench.supervisor.clear_fault());
     bench.feedback.detector_stuck_low = false;
@@ -146,7 +146,7 @@ bool the_latch_needs_the_cause_gone_and_a_clear_and_never_returns_the_rf() {
     CHECK(bench.supervisor.fault() == Fault::MuteFeedbackMismatch);
     CHECK(bench.supervisor.clear_fault());
     bench.run(5);
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(!bench.twin.rf_active());
     return true;
 }
@@ -155,10 +155,10 @@ bool the_rf_is_not_given_without_a_confirmed_silence() {
     Bench bench;
     CHECK(bench.start());
     bench.feedback.detector_stuck_low = true;
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(!bench.twin.rf_active());
     bench.feedback.detector_stuck_low = false;
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     return true;
 }
 
