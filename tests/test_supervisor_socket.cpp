@@ -86,11 +86,11 @@ bool an_order_over_the_socket_mutes_the_simulated_transmitter() {
     Supervisor supervisor(config, twin);
     ExampleProtection protection{twin, supervisor};
     CHECK(supervisor.request_start());
-    for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
+    for (int i = 0; i < 200 && seen(supervisor) != Seen::Ready; ++i) {
         twin.advance();
         supervisor.step();
     }
-    CHECK(supervisor.request_on_air());
+    CHECK(arm_and_activate(supervisor));
     const MuteOrder mute = [&] { return supervisor.request_mute(); };
 
     SupervisorSocket server;
@@ -101,7 +101,7 @@ bool an_order_over_the_socket_mutes_the_simulated_transmitter() {
     CHECK(twin.rf_active());
     CHECK(starts(order(server, scratch.path, kMute, mute), "completed"));
     CHECK(!twin.rf_active());
-    CHECK(supervisor.state() == State::Ready);
+    CHECK(seen(supervisor) == Seen::Ready);
     CHECK(starts(order(server, scratch.path, kMute, mute), "completed"));
     return true;
 }

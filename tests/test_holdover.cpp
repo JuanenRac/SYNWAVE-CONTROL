@@ -172,10 +172,10 @@ struct Bench {
         if (!supervisor.request_start()) {
             return false;
         }
-        for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
+        for (int i = 0; i < 200 && seen(supervisor) != Seen::Ready; ++i) {
             run(1);
         }
-        return supervisor.state() == State::Ready;
+        return seen(supervisor) == Seen::Ready;
     }
 };
 
@@ -183,24 +183,32 @@ bool the_supervisor_follows_the_account() {
     Bench bench;
     CHECK(bench.supervisor.set_profile(kDab));
     CHECK(bench.start());
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     bench.holdover.advance(1, true);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(!bench.supervisor.set_profile(kFm));  // not while on air
     bench.holdover.advance(kDay, false);
     bench.run(3);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(seen(bench.supervisor) == Seen::OnAir);
     bench.holdover.advance(kDay, false);
     bench.run(1);
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     CHECK(bench.supervisor.stopped_by_holdover());
     CHECK(bench.supervisor.fault() == Fault::None);
     CHECK(!bench.twin.rf_active());
     bench.holdover.advance(1, true);
     bench.run(10);
     CHECK(!bench.twin.rf_active());  // the reference coming back gives nothing back
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(!bench.supervisor.stopped_by_holdover());
+    // Armed and waiting, the limit disarms too.
+    bench.supervisor.request_mute();
+    const std::uint32_t id = bench.supervisor.request_arm();
+    CHECK(id != 0);
+    bench.holdover.advance(3 * kDay, false);
+    bench.run(1);
+    CHECK(seen(bench.supervisor) == Seen::Ready && bench.supervisor.stopped_by_holdover());
+    CHECK(!bench.supervisor.activate(id) && !bench.twin.rf_active());
     return true;
 }
 
@@ -209,11 +217,11 @@ bool fm_after_the_time_ran_out_needs_the_renewal_and_a_new_order() {
     bench.holdover.advance(1, true);
     bench.holdover.advance(example_limits().holdover_fm_days * kDay, false);
     CHECK(bench.start());
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(bench.holdover.renew_by_order(kFm));
     bench.run(3);
     CHECK(!bench.twin.rf_active());
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     return true;
 }
 
@@ -224,12 +232,12 @@ bool a_profile_that_needs_a_reference_is_refused_without_an_account() {
     ExampleProtection protection{twin, supervisor};
     CHECK(supervisor.set_profile(kDab));
     CHECK(supervisor.request_start());
-    for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
+    for (int i = 0; i < 200 && seen(supervisor) != Seen::Ready; ++i) {
         twin.advance();
         supervisor.step();
     }
-    CHECK(supervisor.state() == State::Ready);
-    CHECK(!supervisor.request_on_air());
+    CHECK(seen(supervisor) == Seen::Ready);
+    CHECK(!arm_and_activate(supervisor));
     return true;
 }
 

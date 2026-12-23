@@ -48,14 +48,14 @@ struct Bench {
             supervisor.step();
         }
     }
-    bool until(State wanted, int limit = 100) {
-        for (int i = 0; i < limit && supervisor.state() != wanted; ++i) {
+    bool until(Seen wanted, int limit = 100) {
+        for (int i = 0; i < limit && seen(supervisor) != wanted; ++i) {
             run(1);
         }
-        return supervisor.state() == wanted;
+        return seen(supervisor) == wanted;
     }
     bool go_on_air() {
-        return supervisor.request_start() && until(State::Ready) && supervisor.request_on_air();
+        return supervisor.request_start() && until(Seen::Ready) && arm_and_activate(supervisor);
     }
     bool every_stage_off() const {
         return !twin.stage_on(Stage::Psu) && !twin.stage_on(Stage::Exciter) && !twin.stage_on(Stage::Pa);
@@ -78,7 +78,7 @@ bool refused_without_protection() {
         twin.advance();
         supervisor.step();
     }
-    CHECK(supervisor.state() == State::Off && !twin.stage_on(Stage::Psu) && twin.muted());
+    CHECK(seen(supervisor) == Seen::Off && !twin.stage_on(Stage::Psu) && twin.muted());
     CHECK(supervisor.attach_protection(plant, example_limits()));
     CHECK(supervisor.request_start());
     CHECK(!supervisor.attach_protection(plant, ProtectionLimits{}));
@@ -127,7 +127,7 @@ bool ordered_up_and_down() {
     CHECK(bench.supervisor.drive_percent() == 100 && bench.twin.rf_active());
     bench.supervisor.request_stop();
     CHECK(bench.twin.muted() && bench.supervisor.drive_percent() == 0);
-    CHECK(bench.until(State::Off) && bench.every_stage_off() && bench.twin.ordering_violations() == 0);
+    CHECK(bench.until(Seen::Off) && bench.every_stage_off() && bench.twin.ordering_violations() == 0);
     CHECK(bench.twin.first_tick_of("stage pa off") < bench.twin.first_tick_of("stage exciter off"));
     CHECK(bench.twin.first_tick_of("stage exciter off") < bench.twin.first_tick_of("stage psu off"));
     return true;
@@ -137,7 +137,7 @@ bool a_rail_that_does_not_come_up_stops_the_start() {
     Bench bench;
     bench.plant.set_rail_volts(2.0);
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until(State::Faulted));
+    CHECK(bench.until(Seen::Faulted));
     CHECK(bench.supervisor.fault() == Fault::SupplyVoltage);
     CHECK(bench.twin.first_tick_of("stage exciter on") < 0 && bench.every_stage_off());
     return true;
@@ -184,13 +184,13 @@ bool every_fault_trips_latches_and_resets() {
         injection.inject(bench.plant);
         bench.run(1);
         CHECK(bench.twin.muted() && bench.supervisor.drive_percent() == 0);  // silent in the same step
-        CHECK(bench.until(State::Faulted));
+        CHECK(bench.until(Seen::Faulted));
         CHECK(bench.supervisor.fault() == injection.expected);
         CHECK(bench.every_stage_off() && bench.twin.ordering_violations() == 0);
         CHECK(bench.logged(std::string("fault ") + fault_name(injection.expected)));
-        CHECK(!bench.supervisor.request_start() && !bench.supervisor.request_on_air());
+        CHECK(!bench.supervisor.request_start() && !arm_and_activate(bench.supervisor));
         bench.run(5);
-        CHECK(bench.supervisor.state() == State::Faulted && bench.twin.muted());
+        CHECK(seen(bench.supervisor) == Seen::Faulted && bench.twin.muted());
         if (injection.visible_when_off) {
             CHECK(!bench.supervisor.clear_fault());
             CHECK(bench.logged("fault clear refused"));
@@ -198,9 +198,9 @@ bool every_fault_trips_latches_and_resets() {
         injection.remove(bench.plant);
         bench.run(40);
         CHECK(bench.supervisor.clear_fault());
-        CHECK(bench.supervisor.state() == State::Off && bench.twin.muted() && bench.every_stage_off());
+        CHECK(seen(bench.supervisor) == Seen::Off && bench.twin.muted() && bench.every_stage_off());
         bench.run(10);
-        CHECK(bench.supervisor.state() == State::Off && bench.every_stage_off());  // nothing comes back by itself
+        CHECK(seen(bench.supervisor) == Seen::Off && bench.every_stage_off());  // nothing comes back by itself
         CHECK(bench.go_on_air());
     }
     return true;
@@ -210,10 +210,10 @@ bool a_bad_antenna_trips_again_after_a_reset() {
     Bench bench;
     bench.plant.set_reflection(1.0);
     CHECK(bench.go_on_air());
-    CHECK(bench.until(State::Faulted) && bench.supervisor.fault() == Fault::ReflectedPower);
+    CHECK(bench.until(Seen::Faulted) && bench.supervisor.fault() == Fault::ReflectedPower);
     CHECK(bench.supervisor.clear_fault());
     CHECK(bench.go_on_air());
-    CHECK(bench.until(State::Faulted) && bench.supervisor.fault() == Fault::ReflectedPower);
+    CHECK(bench.until(Seen::Faulted) && bench.supervisor.fault() == Fault::ReflectedPower);
     return true;
 }
 
@@ -223,7 +223,7 @@ bool reflected_power_folds_back() {
     bench.run(20);
     bench.plant.set_reflection(0.07);  // above the foldback start at full drive, below the trip
     bench.run(20);
-    CHECK(bench.supervisor.state() == State::OnAir && bench.twin.rf_active());
+    CHECK(seen(bench.supervisor) == Seen::OnAir && bench.twin.rf_active());
     CHECK(bench.supervisor.drive_percent() < 100 && bench.supervisor.drive_percent() >= 20);
     CHECK(bench.plant.read().reflected_w < example_limits().reflected_foldback_w);
     CHECK(bench.logged("foldback drive 90"));
@@ -239,7 +239,7 @@ bool temperature_folds_back_and_holds_between_the_limits() {
     bench.run(20);
     bench.plant.set_ambient(50.0);
     bench.run(100);
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(seen(bench.supervisor) == Seen::OnAir);
     CHECK(bench.supervisor.drive_percent() < 100);
     CHECK(bench.plant.read().temp_c < example_limits().pa_temp_trip_c);
     bench.plant.set_ambient(30.0);
@@ -256,9 +256,9 @@ bool a_short_gap_mutes_and_waits_for_a_new_order() {
     bench.run(1);
     bench.plant.set_dropout(false);
     bench.run(10);
-    CHECK(bench.supervisor.state() == State::Ready && bench.supervisor.fault() == Fault::None);
+    CHECK(seen(bench.supervisor) == Seen::Ready && bench.supervisor.fault() == Fault::None);
     CHECK(bench.twin.muted() && bench.supervisor.drive_percent() == 0);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     return true;
 }
 
@@ -291,7 +291,7 @@ bool campaign(std::uint32_t seed, std::vector<std::string>& trace, Coverage& cov
         } else if (pick < 120) {
             bench.supervisor.request_start();
         } else if (pick < 140) {
-            bench.supervisor.request_on_air();
+            arm_and_activate(bench.supervisor);
         } else if (pick < 150) {
             if (bench.supervisor.clear_fault()) {
                 latched = Fault::None;
@@ -300,14 +300,14 @@ bool campaign(std::uint32_t seed, std::vector<std::string>& trace, Coverage& cov
             bench.supervisor.request_stop();
         }
         bench.run(1);
-        CHECK(!bench.twin.rf_active() || bench.supervisor.state() == State::OnAir);
-        CHECK(bench.supervisor.state() == State::OnAir || bench.supervisor.drive_percent() == 0);
+        CHECK(!bench.twin.rf_active() || seen(bench.supervisor) == Seen::OnAir);
+        CHECK(seen(bench.supervisor) == Seen::OnAir || bench.supervisor.drive_percent() == 0);
         CHECK(bench.twin.ordering_violations() == 0);
         if (latched != Fault::None) {
             CHECK(bench.supervisor.fault() == latched);
         }
         latched = bench.supervisor.fault();
-        coverage.on_air_steps += bench.supervisor.state() == State::OnAir ? 1 : 0;
+        coverage.on_air_steps += seen(bench.supervisor) == Seen::OnAir ? 1 : 0;
         coverage.faults |= 1u << static_cast<unsigned>(latched);
     }
     for (const Event& event : bench.supervisor.log()) {
