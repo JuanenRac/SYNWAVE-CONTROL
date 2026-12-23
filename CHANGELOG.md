@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.3] - Supervisor state machine, amplifier protections and safe unmute
+
 ### Changed
 
 - A supervisor without attached protections, or with limits that were not loaded, now refuses to start any power stage.
