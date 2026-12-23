@@ -70,14 +70,14 @@ Von den Host-Tests abgedeckte Szenarien: Start, Sendeanforderung, HF-Sperre mit 
 
 ## 🔧 Was heute vorhanden ist
 
-Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet, auf Anforderung stummgeschaltet werden kann, bei Reset oder fehlendem Lebenszeichen wieder verstummt und meldet, ob ihr Lebenszeichen aktiv ist. Ein Host-Zwilling des Senders (drei Leistungsstufen mit Latenz, Lebenszeichen, Verriegelung, Temperatursensor und einspeisbaren Fehlern) mit einem Überwacher, der ihn in konfigurierter Reihenfolge startet, stummschaltet und stoppt. Eine streng gelesene Konfigurationsdatei (unbekannte Schlüssel und widersprüchliche Grenzwerte werden abgelehnt) und deterministische Szenarien mit festem Seed. Nur Simulation, mit Tests. Der Überwacher hebt die HF-Stummschaltung nie von selbst auf. Er nimmt einen Stummschaltbefehl an, auch über einen lokalen Linux-Socket, der nur bei entsprechender Konfiguration existiert und den noch kein Programm bedient, und er hat eine langsame Nachführung des Referenzoszillators, die standardmäßig aus ist und sich erst einschalten lässt, wenn ihre Werte festgelegt sind.
+Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet, auf Anforderung stummgeschaltet werden kann, bei Reset oder fehlendem Lebenszeichen wieder verstummt und meldet, ob ihr Lebenszeichen aktiv ist. Ein Host-Zwilling des Senders (drei Leistungsstufen mit Latenz, Lebenszeichen, Verriegelung, Temperatursensor und einspeisbaren Fehlern) mit einem Überwacher, der ihn in konfigurierter Reihenfolge startet, stummschaltet und stoppt. Eine streng gelesene Konfigurationsdatei (unbekannte Schlüssel und widersprüchliche Grenzwerte werden abgelehnt) und deterministische Szenarien mit festem Seed. Nur Simulation, mit Tests. Der Überwacher hebt die HF-Stummschaltung nie von selbst auf. Er nimmt einen Stummschaltbefehl an, auch über einen lokalen Linux-Socket, der nur bei entsprechender Konfiguration existiert und den ein simuliertes Supervisor-Programm bedient, und er hat eine langsame Nachführung des Referenzoszillators, die standardmäßig aus ist und sich erst einschalten lässt, wenn ihre Werte festgelegt sind. In derselben Simulation gibt es Schutzfunktionen für den Leistungsverstärker, seine Versorgung und die HF-Messung, eine durch drei Messwerte bestätigte Stummschaltung, die Regel der externen Referenz mit Freilauf, eine standardmäßig abgeschaltete Wiederanlaufprüfung und eine rein lesende Prüfung der Steuerregister. Ohne Schutz oder Grenzwerte startet der Supervisor keine Leistungsstufe. Ein simulierter Supervisor hat die Senderzustände, mit Scharfschalten und Aktivieren als zwei getrennten Befehlen; auch er läuft nur in Simulation.
 
 ## 📊 Projektstatus
 
 | Punkt | Stand |
 |---|---|
 | Grundgerüst, Tests und CI | 🟡 |
-| Funktionen | 💡 |
+| Funktionen | 🟡 |
 | Prüfung auf echter Hardware | 🔴 |
 
 🟡 begonnen, 💡 geplant, 🔴 nicht erfolgt.

@@ -70,14 +70,14 @@ Scénarios couverts par les tests sur machine hôte : démarrage, demande d'émi
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests. Le superviseur ne rétablit jamais la RF de lui-même. Il accepte un ordre de coupure, aussi par une socket locale Linux qui n'existe que si elle est configurée et qu'aucun programme ne sert encore, et il possède un asservissement lent de l'oscillateur de référence, désactivé par défaut, qui ne peut être activé tant que ses valeurs ne sont pas choisies.
+Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests. Le superviseur ne rétablit jamais la RF de lui-même. Il accepte un ordre de coupure, aussi par une socket locale Linux qui n'existe que si elle est configurée et que sert un programme superviseur simulé, et il possède un asservissement lent de l'oscillateur de référence, désactivé par défaut, qui ne peut être activé tant que ses valeurs ne sont pas choisies. Dans la même simulation figurent des protections de l'amplificateur de puissance, de son alimentation et de la mesure RF, une coupure confirmée par trois lectures, la règle de la référence externe avec maintien, un contrôle de reprise désactivé par défaut et une vérification en lecture seule des registres de commande. Sans protections ni limites, le superviseur ne démarre aucun étage de puissance. Un superviseur simulé possède les états de l'émetteur, avec l'armement et l'activation comme deux ordres distincts ; lui aussi fonctionne seulement en simulation.
 
 ## 📊 État du projet
 
 | Élément | État |
 |---|---|
 | Ossature, tests et CI | 🟡 |
-| Fonctions | 💡 |
+| Fonctions | 🟡 |
 | Validation sur matériel réel | 🔴 |
 
 🟡 commencé, 💡 prévu, 🔴 non fait.

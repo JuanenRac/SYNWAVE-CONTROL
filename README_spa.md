@@ -70,14 +70,14 @@ Escenarios cubiertos por las pruebas en el equipo anfitrión: arranque, petició
 
 ## 🔧 Qué hay hoy
 
-Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas. El supervisor nunca reactiva la RF por sí solo. Admite una orden de silencio, también por un socket local de Linux que solo existe si se configura y que todavía no atiende ningún programa, y tiene un disciplinado lento del oscilador de referencia, apagado por defecto, que no puede activarse hasta elegir sus valores.
+Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas. El supervisor nunca reactiva la RF por sí solo. Admite una orden de silencio, también por un socket local de Linux que solo existe si se configura y que atiende un programa supervisor simulado, y tiene un disciplinado lento del oscilador de referencia, apagado por defecto, que no puede activarse hasta elegir sus valores. En la misma simulación tiene protecciones del amplificador de potencia, de su alimentación y de la medida de RF, un silencio confirmado por tres lecturas, la regla de la referencia externa y su mantenimiento, una comprobación de reanudación apagada por defecto y una comprobación de solo lectura de los registros de control. Un supervisor sin protecciones o sin límites no arranca ninguna etapa de potencia. Un supervisor simulado tiene los estados del transmisor, con armar y activar como dos órdenes separadas; también funciona solo en simulación.
 
 ## 📊 Estado del proyecto
 
 | Elemento | Estado |
 |---|---|
 | Esqueleto, pruebas y CI | 🟡 |
-| Funciones | 💡 |
+| Funciones | 🟡 |
 | Validación en hardware real | 🔴 |
 
 🟡 empezado, 💡 previsto, 🔴 sin hacer.

@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- README (eight languages) brought up to date from the shared sources: what is here today and the features row of the status table now say what is in the repository.
 - A supervisor without attached protections, or with limits that were not loaded, now refuses to start any power stage.
 
 ### Fixed
