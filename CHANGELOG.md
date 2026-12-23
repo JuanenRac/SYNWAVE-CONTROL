@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.3] - Supervisor state machine, amplifier protections and safe unmute
+
 ### Changed
 
 - The stage supervisor reports the canonical transmitter states (`DISARMED_READY`, `ARMED_MUTED`, `TX_ACTIVE`, `FAULT_LATCHED`) instead of its own six; switching the amplifier stages is read apart with `pa_stages()`. A latched fault reads `FAULT_LATCHED` from the moment it is raised, also while the stages go down.
