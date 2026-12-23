@@ -10,24 +10,17 @@
 #include <cstdio>
 #include <string>
 
+#include "synwave/shared.hpp"
 #include "synwave/ocxo_discipline.hpp"
 #include "synwave/reference_registers.hpp"
 
 namespace synwave::control {
 
 // Names of the quality field of the telemetry contract of SYNWAVE-CORE.
-enum class Quality { Valid, Invalid, Unavailable };
+using Quality = shared::Quality;
 
-inline const char* quality_name(Quality quality) {
-    switch (quality) {
-        case Quality::Valid: return "VALID";
-        case Quality::Invalid: return "INVALID";
-        case Quality::Unavailable: return "UNAVAILABLE";
-    }
-    return "UNAVAILABLE";
-}
+inline const char* quality_name(Quality quality) { return shared::name(quality); }
 
-// One reading. `value` counts only when the quality is Valid.
 struct TelemetryReading {
     const char* metric_id = "";
     Quality quality = Quality::Unavailable;

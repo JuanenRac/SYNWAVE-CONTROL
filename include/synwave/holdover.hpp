@@ -19,11 +19,12 @@
 #include <string>
 
 #include "synwave/private_file.hpp"
+#include "synwave/shared.hpp"
 
 namespace synwave::control {
 
 // What an expired holdover is called, as a stop cause and as an alarm.
-inline constexpr const char* kHoldoverCause = "HOLDOVER_LIMIT";
+inline constexpr const char* kHoldoverCause = shared::name(shared::StopCause::HoldoverLimit);
 inline constexpr const char* kHoldoverAlarm = "CLOCK_HOLDOVER_LIMIT";
 
 struct Profile {
