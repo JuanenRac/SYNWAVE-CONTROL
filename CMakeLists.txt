@@ -36,6 +36,10 @@ foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
 
+# The shared lists of SYNWAVE-CORE: the copy is the recorded one and no other header writes it again.
+add_test(NAME shared_lists COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shared_lists.cmake)
+
 # The simulated supervisor program: it serves the mute and the state on the local socket.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(synwave-supervisor-sim tools/supervisor_sim_main.cpp)

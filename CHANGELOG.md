@@ -8,6 +8,11 @@ All notable changes to this project are documented here.
 
 - The registry of nodes compares them with the places and kinds an amplifier profile expects (`compare_with()`): missing, not enrolled, another kind, not online or not in the profile. It can only be a reason not to arm, and nothing reads it yet. Simulation only.
 
+
+### Changed
+
+- The names of the transmitter states, of the arm conditions, of the telemetry quality and of the holdover cause come from the header SYNWAVE-CORE generates (`include/synwave/shared.hpp`, copied by `tools/sync_contracts.py`). The names are the same as before; the test `shared_lists` fails when the copy is edited or another header writes them again.
+
 ## [0.0.3] - Supervisor state machine, amplifier protections and safe unmute
 
 ### Changed

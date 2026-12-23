@@ -17,32 +17,14 @@
 #include <vector>
 
 #include "synwave/private_file.hpp"
+#include "synwave/shared.hpp"
 
 namespace synwave::control {
 
-enum class TxState {
-    BootSafe, Discovery, SelfTest, DisarmedReady, ConfigStaging, ConfigValidating, ConfigPreparing, ConfigCommitting,
-    ArmPending, ArmedMuted, TxActive, FaultLatched, RecoveryCheck
-};
+// The canonical states, their names and the names of the conditions are those of SYNWAVE-CORE (shared.hpp).
+using TxState = shared::CanonicalState;
 
-inline const char* tx_state_name(TxState state) {
-    switch (state) {
-        case TxState::BootSafe: return "BOOT_SAFE";
-        case TxState::Discovery: return "DISCOVERY";
-        case TxState::SelfTest: return "SELF_TEST";
-        case TxState::DisarmedReady: return "DISARMED_READY";
-        case TxState::ConfigStaging: return "CONFIG_STAGING";
-        case TxState::ConfigValidating: return "CONFIG_VALIDATING";
-        case TxState::ConfigPreparing: return "CONFIG_PREPARING";
-        case TxState::ConfigCommitting: return "CONFIG_COMMITTING";
-        case TxState::ArmPending: return "ARM_PENDING";
-        case TxState::ArmedMuted: return "ARMED_MUTED";
-        case TxState::TxActive: return "TX_ACTIVE";
-        case TxState::FaultLatched: return "FAULT_LATCHED";
-        case TxState::RecoveryCheck: return "RECOVERY_CHECK";
-    }
-    return "?";
-}
+inline const char* tx_state_name(TxState state) { return shared::name(state); }
 
 enum class Condition : std::size_t {
     SystemReady, ConfigValid, SignalReady, FpgaReady, DacReady, ClocksValid, ReferenceOk, PaReady, CoolingOk,
@@ -50,12 +32,17 @@ enum class Condition : std::size_t {
 };
 inline constexpr std::size_t kConditionCount = 12;
 
+// The conditions of the shared list that are read here, in its order. The other two are not readings: TX_REQUEST is the
+// order to activate and NO_LATCHED_FAULT is the latched state.
+inline constexpr shared::TxCondition kSharedConditions[kConditionCount] = {
+    shared::TxCondition::SystemReady, shared::TxCondition::ConfigValid, shared::TxCondition::SignalReady,
+    shared::TxCondition::FpgaReady,   shared::TxCondition::DacReady,    shared::TxCondition::ClocksValid,
+    shared::TxCondition::ReferenceOk, shared::TxCondition::PaReady,     shared::TxCondition::CoolingOk,
+    shared::TxCondition::RfPathValid, shared::TxCondition::WatchdogOk,  shared::TxCondition::InterlockOk};
+
 inline const char* condition_name(Condition condition) {
-    constexpr const char* names[kConditionCount] = {"SYSTEM_READY", "CONFIG_VALID", "SIGNAL_READY", "FPGA_READY",
-                                                    "DAC_READY",    "CLOCKS_VALID", "REFERENCE_OK", "PA_READY",
-                                                    "COOLING_OK",   "RF_PATH_VALID", "WATCHDOG_OK", "INTERLOCK_OK"};
     const auto index = static_cast<std::size_t>(condition);
-    return index < kConditionCount ? names[index] : "?";
+    return index < kConditionCount ? shared::name(kSharedConditions[index]) : "?";
 }
 
 // What the profile does not use is not applicable; only the profile says so, never a reading.
@@ -344,7 +331,7 @@ private:
         }
         if (!lost.empty()) {
             arm_id_ = 0;
-            enter(TxState::DisarmedReady, "REFERENCE_OK");
+            enter(TxState::DisarmedReady, condition_name(Condition::ReferenceOk));
         } else if (state_ == TxState::ArmedMuted && now_ms - since_ > limits_.arm_validity_ms) {
             arm_id_ = 0;
             enter(TxState::DisarmedReady, "the arming expired");

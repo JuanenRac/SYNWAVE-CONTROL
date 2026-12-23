@@ -8,6 +8,8 @@ Simulation only: nothing here has run on hardware, and nothing drives a pin. The
 
 To be on air takes two orders: arm (every condition met, then a test of the safety loop) and activate, with the id of that arming. An arming expires. Going down (`mute`, `stop`) is never refused.
 
+The names of the states and of the conditions are not written here: `shared.hpp` is the header SYNWAVE-CORE generates, copied with `tools/sync_contracts.py`.
+
 ## Conditions
 
 A condition counts only while its latest reading is true and not older than its age limit. A profile without an amplifier or without a reference leaves those not applicable. While armed or on air a lost condition latches a fault with the first cause, except `REFERENCE_OK`, which is a normal stop, and `SIGNAL_READY`, which is only asked to arm and to activate. A recovery needs the person to name that cause, waits for it to stay away and ends disarmed.
