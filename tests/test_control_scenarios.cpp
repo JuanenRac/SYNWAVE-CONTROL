@@ -59,12 +59,12 @@ struct Bench {
         return -1;
     }
 
-    int until_state(State wanted, int limit = 100) {
-        return run_until([&] { return supervisor.state() == wanted; }, limit);
+    int until_state(Seen wanted, int limit = 100) {
+        return run_until([&] { return seen(supervisor) == wanted; }, limit);
     }
 
-    bool bring_up() { return supervisor.request_start() && until_state(State::Ready) >= 0; }
-    bool go_on_air() { return bring_up() && supervisor.request_on_air(); }
+    bool bring_up() { return supervisor.request_start() && until_state(Seen::Ready) >= 0; }
+    bool go_on_air() { return bring_up() && arm_and_activate(supervisor); }
 
     bool every_stage_off() const {
         return !twin.stage_on(Stage::Psu) && !twin.stage_on(Stage::Exciter) && !twin.stage_on(Stage::Pa);
@@ -125,10 +125,10 @@ std::uint64_t trace_of(const std::string& overrides) {
 
 static bool start_brings_the_stages_up_in_order_with_the_rf_muted() {
     Bench bench;
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.supervisor.request_start());
     CHECK(!bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Ready) >= 0);
+    CHECK(bench.until_state(Seen::Ready) >= 0);
     const int psu = bench.twin.first_tick_of("stage psu on");
     const int exciter = bench.twin.first_tick_of("stage exciter on");
     const int pa = bench.twin.first_tick_of("stage pa on");
@@ -144,10 +144,10 @@ static bool start_brings_the_stages_up_in_order_with_the_rf_muted() {
 
 static bool on_air_is_refused_until_ready_and_then_heats_the_pa() {
     Bench bench;
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(bench.bring_up());
-    CHECK(bench.supervisor.request_on_air());
-    CHECK(bench.supervisor.state() == State::OnAir);
+    CHECK(arm_and_activate(bench.supervisor));
+    CHECK(seen(bench.supervisor) == Seen::OnAir);
     CHECK(bench.twin.rf_active());
     bench.run(10);
     CHECK(bench.twin.true_temperature() > bench.config.ambient_c + 5.0);
@@ -161,11 +161,11 @@ static bool a_stop_and_a_new_start_do_not_forget_a_thermal_mute() {
     CHECK(bench.go_on_air());
     CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
     bench.supervisor.request_stop();
-    CHECK(bench.until_state(State::Off) >= 0);
+    CHECK(bench.until_state(Seen::Off) >= 0);
     CHECK(bench.bring_up());
     CHECK(bench.twin.temperature().celsius > bench.config.temp_release_c);
     CHECK(bench.twin.temperature().celsius < bench.config.temp_inhibit_c);
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     CHECK(!bench.twin.rf_active());
     return true;
 }
@@ -176,10 +176,10 @@ static bool high_temperature_mutes_and_the_rf_stays_off_until_asked_again() {
     CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 200) >= 0);
     CHECK(!bench.twin.rf_active());
     CHECK(bench.twin.muted());
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     // Still above the release limit: asking is refused (hysteresis).
     CHECK(bench.run_until([&] { return bench.twin.temperature().celsius < bench.config.temp_inhibit_c - 1.0; }, 100) >= 0);
-    CHECK(!bench.supervisor.request_on_air());
+    CHECK(!arm_and_activate(bench.supervisor));
     // Cold again, and for as long as nobody asks, the RF stays off.
     for (int i = 0; i < 400; ++i) {
         bench.run(1);
@@ -189,7 +189,7 @@ static bool high_temperature_mutes_and_the_rf_stays_off_until_asked_again() {
     CHECK(bench.supervisor.rf_inhibited());
     CHECK(bench.supervisor.inhibit_count() == 1);
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(!bench.supervisor.rf_inhibited());
     CHECK(bench.twin.rf_active());
     // It mutes again the next time, and the temperature never reaches the trip.
@@ -205,7 +205,7 @@ static bool an_open_interlock_mutes_at_once_and_stops_in_order() {
     bench.run(5);
     bench.twin.set_interlock(false);
     CHECK(!bench.twin.rf_active());
-    CHECK(bench.until_state(State::Faulted, 50) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::Interlock);
     CHECK(bench.every_stage_off());
     CHECK(bench.stopped_in_order());
@@ -215,7 +215,7 @@ static bool an_open_interlock_mutes_at_once_and_stops_in_order() {
     bench.twin.set_interlock(true);
     bench.run(1);
     CHECK(bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.bring_up());
     return true;
 }
@@ -225,7 +225,7 @@ static bool an_interlock_opening_while_starting_stops_without_the_pa() {
     CHECK(bench.supervisor.request_start());
     bench.run(3);
     bench.twin.set_interlock(false);
-    CHECK(bench.until_state(State::Faulted, 50) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::Interlock);
     CHECK(bench.every_stage_off());
     CHECK(bench.twin.first_tick_of("stage pa on") == -1);
@@ -239,7 +239,7 @@ static bool lost_telemetry_mutes_at_once_and_latches_until_it_returns() {
     bench.run(5);
     bench.twin.set_telemetry_lost(true);
     CHECK(!bench.twin.rf_active());
-    const int waited = bench.until_state(State::Faulted, 20);
+    const int waited = bench.until_state(Seen::Faulted, 20);
     CHECK(waited >= 0 && waited <= bench.config.heartbeat_timeout_ticks + 1);
     CHECK(bench.supervisor.fault() == Fault::TelemetryLost);
     CHECK(bench.every_stage_on());
@@ -247,9 +247,9 @@ static bool lost_telemetry_mutes_at_once_and_latches_until_it_returns() {
     bench.twin.set_telemetry_lost(false);
     bench.run(1);
     CHECK(bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     CHECK(!bench.twin.rf_active());
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(bench.twin.rf_active());
     return true;
 }
@@ -260,14 +260,14 @@ static bool a_short_heartbeat_gap_mutes_but_is_not_a_fault() {
     bench.run(5);
     bench.twin.set_telemetry_lost(true);
     bench.run(bench.config.heartbeat_timeout_ticks - 1);
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     CHECK(!bench.twin.rf_active());
     bench.twin.set_telemetry_lost(false);
     bench.run(20);
     CHECK(!bench.twin.rf_active());
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.state() == State::Ready);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(seen(bench.supervisor) == Seen::Ready);
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(bench.twin.rf_active());
     return true;
 }
@@ -277,7 +277,7 @@ static bool telemetry_lost_while_starting_stops_everything() {
     CHECK(bench.supervisor.request_start());
     bench.run(2);
     bench.twin.set_telemetry_lost(true);
-    CHECK(bench.until_state(State::Faulted, 50) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::TelemetryLost);
     CHECK(bench.every_stage_off());
     CHECK(bench.twin.ordering_violations() == 0);
@@ -297,8 +297,8 @@ static bool a_short_sensor_dropout_inhibits_without_a_fault() {
     bench.run(10);
     CHECK(!bench.twin.rf_active());
     CHECK(bench.supervisor.rf_inhibited());
-    CHECK(bench.supervisor.state() == State::Ready);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(seen(bench.supervisor) == Seen::Ready);
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(bench.twin.rf_active());
     return true;
 }
@@ -308,7 +308,7 @@ static bool a_long_sensor_dropout_is_a_fault_and_stops_in_order() {
     CHECK(bench.go_on_air());
     bench.run(10);
     bench.twin.inject_sensor_fault(SensorFault::Dropout);
-    CHECK(bench.until_state(State::Faulted, 50) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::SensorFault);
     CHECK(bench.every_stage_off());
     CHECK(bench.stopped_in_order());
@@ -317,7 +317,7 @@ static bool a_long_sensor_dropout_is_a_fault_and_stops_in_order() {
     bench.twin.inject_sensor_fault(SensorFault::None);
     bench.run(1);
     CHECK(bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     return true;
 }
 
@@ -326,7 +326,7 @@ static bool a_stuck_sensor_is_caught_while_the_pa_keeps_heating() {
     CHECK(bench.go_on_air());
     bench.run(10);
     bench.twin.inject_sensor_fault(SensorFault::Stuck);
-    const int taken = bench.until_state(State::Faulted, 60);
+    const int taken = bench.until_state(Seen::Faulted, 60);
     CHECK(taken >= bench.config.sensor_stuck_ticks - 1);
     CHECK(taken <= bench.config.sensor_stuck_ticks + bench.config.stage_latency_ticks * 3 + 6);
     CHECK(bench.supervisor.fault() == Fault::SensorFault);
@@ -343,7 +343,7 @@ static bool an_out_of_range_sensor_is_never_trusted() {
     bench.run(1);
     CHECK(bench.supervisor.rf_inhibited());
     CHECK(!bench.twin.rf_active());
-    CHECK(bench.until_state(State::Faulted, 50) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::SensorFault);
     CHECK(bench.every_stage_off());
     return true;
@@ -357,7 +357,7 @@ static bool a_cooling_failure_inhibits_then_trips_and_stops_in_order() {
     CHECK(bench.run_until([&] { return bench.supervisor.rf_inhibited(); }, 100) >= 0);
     CHECK(!bench.twin.rf_active());
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.until_state(State::Faulted, 100) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 100) >= 0);
     CHECK(bench.supervisor.fault() == Fault::OverTemperature);
     CHECK(bench.every_stage_off());
     CHECK(bench.stopped_in_order());
@@ -383,14 +383,14 @@ static bool a_stage_that_keeps_failing_ends_in_a_fault_with_nothing_left_on() {
     Bench bench;
     bench.twin.fail_next_starts(Stage::Pa, 3);
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Faulted, 200) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 200) >= 0);
     CHECK(bench.supervisor.fault() == Fault::StageFailure);
     CHECK(bench.supervisor.retries_used() == bench.config.max_start_retries);
     CHECK(bench.every_stage_off());
     CHECK(bench.twin.first_tick_of("stage exciter off") < bench.twin.first_tick_of("stage psu off"));
     CHECK(bench.twin.ordering_violations() == 0);
     CHECK(bench.supervisor.clear_fault());
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.bring_up());
     return true;
 }
@@ -398,7 +398,7 @@ static bool a_stage_that_keeps_failing_ends_in_a_fault_with_nothing_left_on() {
 static bool a_stage_slower_than_the_timeout_is_a_fault_after_the_retries() {
     Bench bench("stage_latency_ticks = 20\nstage_timeout_ticks = 4\nmax_start_retries = 1\n");
     CHECK(bench.supervisor.request_start());
-    CHECK(bench.until_state(State::Faulted, 200) >= 0);
+    CHECK(bench.until_state(Seen::Faulted, 200) >= 0);
     CHECK(bench.supervisor.fault() == Fault::StageFailure);
     CHECK(bench.supervisor.retries_used() == 1);
     CHECK(bench.every_stage_off());
@@ -411,9 +411,9 @@ static bool a_requested_stop_mutes_first_and_follows_the_configured_order() {
     CHECK(bench.go_on_air());
     bench.run(3);
     bench.supervisor.request_stop();
-    CHECK(bench.supervisor.state() == State::ShuttingDown);
+    CHECK(seen(bench.supervisor) == Seen::ShuttingDown);
     CHECK(bench.twin.muted());
-    CHECK(bench.until_state(State::Off, 50) >= 0);
+    CHECK(bench.until_state(Seen::Off, 50) >= 0);
     CHECK(bench.supervisor.fault() == Fault::None);
     CHECK(bench.every_stage_off());
     CHECK(bench.stopped_in_order());
@@ -426,7 +426,7 @@ static bool the_twin_counts_a_wrong_stage_order_instead_of_hiding_it() {
     Bench wrong_stop("shutdown_order = psu,exciter,pa\n");
     CHECK(wrong_stop.go_on_air());
     wrong_stop.supervisor.request_stop();
-    CHECK(wrong_stop.until_state(State::Off, 50) >= 0);
+    CHECK(wrong_stop.until_state(Seen::Off, 50) >= 0);
     CHECK(wrong_stop.twin.ordering_violations() >= 1);
 
     Bench wrong_start("startup_order = pa,exciter,psu\n");
@@ -439,7 +439,7 @@ static bool a_start_is_refused_while_the_interlock_is_open_or_the_telemetry_sile
     Bench bench;
     bench.twin.set_interlock(false);
     CHECK(!bench.supervisor.request_start());
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     bench.twin.set_interlock(true);
     bench.twin.set_telemetry_lost(true);
     bench.run(2);

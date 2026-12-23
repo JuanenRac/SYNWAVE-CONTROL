@@ -9,7 +9,7 @@ A failed or invalid reading is never silence.
 `Supervisor::attach_mute_feedback()` turns the confirmation on:
 
 - A mute order in force that is not confirmed within `mute_confirm_ticks` latches `RF_MUTE_FEEDBACK_MISMATCH`, mutes and stops the stages.
-- `request_on_air()` is refused while the silence that precedes it is not confirmed.
+- `request_arm()` and `activate()` are refused while the silence that precedes it is not confirmed.
 - `request_mute()` answers confirmed only when the three readings agree at that moment.
 - `clear_fault()` needs the silence confirmed again. Clearing never gives the RF back.
 

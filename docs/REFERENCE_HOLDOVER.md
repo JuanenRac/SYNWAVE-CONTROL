@@ -8,7 +8,7 @@ When a reference that was there is lost, `HoldoverAccount` counts the time witho
 
 The limits (time allowed for FM and for DAB, frequency error for each, time of good reference that clears the count, resumes allowed and the window they are counted in) are not in this repository. They are read with `load_reference_limits()` from a private file with these names: `holdover_fm_days`, `holdover_dab_days`, `holdover_recover_s`, `freq_limit_fm_hz`, `freq_limit_dab_hz`, `resume_max`, `resume_window_s`. Until a complete file is loaded, an attached account allows no order to transmit and no resume. `tests/reference_limits_example.cfg` holds invented values for the tests only.
 
-Past a limit the supervisor mutes and goes back to `Ready` (`HOLDOVER_LIMIT`, alarm `CLOCK_HOLDOVER_LIMIT`). It is not a latched fault; transmitting again needs a new order. An FM transmission without reference then also needs `renew_by_order()`, which starts a new period.
+Past a limit the supervisor mutes and disarms, back to `DISARMED_READY` (`HOLDOVER_LIMIT`, alarm `CLOCK_HOLDOVER_LIMIT`). It is not a latched fault; transmitting again needs a new arming and activation. An FM transmission without reference then also needs `renew_by_order()`, which starts a new period.
 
 The record is written to a file and survives a restart. A record that is missing or unreadable counts as exhausted, so a new unit is initialised with `save_holdover(path, {})`.
 

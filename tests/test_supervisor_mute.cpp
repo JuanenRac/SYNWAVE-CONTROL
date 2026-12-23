@@ -43,10 +43,10 @@ struct Bench {
         if (!supervisor.request_start()) {
             return false;
         }
-        for (int i = 0; i < 200 && supervisor.state() != State::Ready; ++i) {
+        for (int i = 0; i < 200 && seen(supervisor) != Seen::Ready; ++i) {
             run(1);
         }
-        return supervisor.request_on_air() && twin.rf_active();
+        return arm_and_activate(supervisor) && twin.rf_active();
     }
 
     bool every_stage_on() const {
@@ -59,7 +59,7 @@ bool a_mute_on_air_takes_the_rf_off_and_keeps_the_stages() {
     CHECK(bench.go_on_air());
     CHECK(bench.supervisor.request_mute() == MuteResult::Confirmed);
     CHECK(!bench.twin.rf_active());
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     CHECK(bench.supervisor.request_mute() == MuteResult::Confirmed);
     for (int i = 0; i < 400; ++i) {
         bench.run(1);
@@ -67,7 +67,7 @@ bool a_mute_on_air_takes_the_rf_off_and_keeps_the_stages() {
     }
     CHECK(bench.every_stage_on());
     CHECK(bench.supervisor.fault() == Fault::None);
-    CHECK(bench.supervisor.request_on_air());
+    CHECK(arm_and_activate(bench.supervisor));
     CHECK(bench.twin.rf_active());
     return true;
 }
@@ -90,15 +90,15 @@ bool a_mute_during_an_automatic_inhibit_stops_the_automatic_release() {
 bool a_mute_never_enables_the_rf_in_any_other_state() {
     Bench bench;
     CHECK(bench.supervisor.request_mute() == MuteResult::Confirmed);
-    CHECK(bench.supervisor.state() == State::Off);
+    CHECK(seen(bench.supervisor) == Seen::Off);
     CHECK(bench.supervisor.request_start());
     CHECK(bench.supervisor.request_mute() == MuteResult::Confirmed);
-    CHECK(bench.supervisor.state() == State::Starting);
+    CHECK(seen(bench.supervisor) == Seen::Starting);
     for (int i = 0; i < 100; ++i) {
         bench.run(1);
         CHECK(!bench.twin.rf_active());
     }
-    CHECK(bench.supervisor.state() == State::Ready);
+    CHECK(seen(bench.supervisor) == Seen::Ready);
     return true;
 }
 

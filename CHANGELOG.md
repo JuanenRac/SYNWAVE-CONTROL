@@ -6,6 +6,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- The stage supervisor reports the canonical transmitter states (`DISARMED_READY`, `ARMED_MUTED`, `TX_ACTIVE`, `FAULT_LATCHED`) instead of its own six; switching the amplifier stages is read apart with `pa_stages()`. A latched fault reads `FAULT_LATCHED` from the moment it is raised, also while the stages go down.
+- Going on air now takes two orders: `request_arm()`, which gives no RF and returns an id, and `activate(id)`; `request_on_air()` is removed. After a thermal mute, a reading in doubt, a heartbeat gap, the holdover limit, a mute, a stop or a cleared fault the supervisor is disarmed, so a single order no longer brings the RF back. An arming is cancelled by any of those and expires after `arm_validity_ticks` (new setting). Simulation only; regression tests in `tests/test_supervisor_arming.cpp`.
 - A supervisor without attached protections, or with limits that were not loaded, now refuses to start any power stage.
 
 ### Fixed
