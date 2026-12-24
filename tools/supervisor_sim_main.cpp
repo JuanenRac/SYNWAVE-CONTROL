@@ -4,6 +4,7 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
+// [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
 // Console orders on standard input; the socket, when given, takes the mute and state.get, and "arm" and "activate" only
 // with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
@@ -21,12 +22,26 @@ using namespace synwave::control;
 
 int main(int argc, char** argv) {
     TxLimits limits;
-    const bool socket_arm = argc > 1 && std::string(argv[argc - 1]) == "--socket-arm";
-    if (socket_arm) {
-        --argc;
+    bool socket_arm = false;
+    ServiceLimits services;
+    bool options_ok = true;
+    // The options are taken out; what is left are the positional arguments.
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        const std::string word = argv[i];
+        if (word == "--socket-arm") {
+            socket_arm = true;
+        } else if (word == "--fan-limits") {
+            options_ok = options_ok && i + 1 < argc && load_fan_limits(argv[++i], services.fans);
+        } else if (word == "--shed-limits") {
+            options_ok = options_ok && i + 1 < argc && load_shed_limits(argv[++i], services.shed);
+        } else {
+            argv[kept++] = argv[i];
+        }
     }
-    if (argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] (a readable limits file is required)\n", argv[0]);
+    argc = kept;
+    if (!options_ok || argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--fan-limits FILE] [--shed-limits FILE] (every file given has to be readable)\n", argv[0]);
         return 2;
     }
     Config config;
@@ -37,7 +52,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    SimulatedSupervisor supervisor(limits, {}, argc == 4 ? argv[3] : "");
+    SimulatedSupervisor supervisor(limits, {}, argc == 4 ? argv[3] : "", services);
     const MuteOrder mute = [&] { return supervisor.mute(); };
     const StateQuery state = [&] { return supervisor.state_line(); };
     AirOrders air;
@@ -63,6 +78,7 @@ int main(int argc, char** argv) {
         char chunk[256];
         const ssize_t got = read(STDIN_FILENO, chunk, sizeof chunk);
         if (got <= 0) {
+            supervisor.flush();
             return 0;
         }
         pending.append(chunk, static_cast<std::size_t>(got));
@@ -70,6 +86,7 @@ int main(int argc, char** argv) {
             const std::string line = pending.substr(0, end);
             pending.erase(0, end + 1);
             if (line == "quit") {
+                supervisor.flush();
                 return 0;
             }
             supervisor.step(now_ms());
