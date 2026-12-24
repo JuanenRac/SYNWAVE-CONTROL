@@ -18,20 +18,34 @@
 
 #include "synwave/config_coordinator.hpp"
 #include "synwave/decision_loop.hpp"
+#include "synwave/fan_service.hpp"
+#include "synwave/load_shed.hpp"
 #include "synwave/state_store.hpp"
 #include "synwave/supervisor_protocol.hpp"
 #include "synwave/transmitter_state.hpp"
 
 namespace synwave::control {
 
+// The fans of the simulated bench.
+inline constexpr std::size_t kSimulatedFans = 4;
+
+// The limits of the services beside the transmitter. Not loaded: hours are counted and nothing else happens.
+struct ServiceLimits {
+    FanLimits fans;
+    ShedLimits shed;
+};
+
 class SimulatedSupervisor {
 public:
     // `state_dir` has to exist; empty: nothing is kept.
-    explicit SimulatedSupervisor(const TxLimits& limits, const TxProfile& profile = {}, const std::string& state_dir = {})
+    explicit SimulatedSupervisor(const TxLimits& limits, const TxProfile& profile = {}, const std::string& state_dir = {},
+                                 const ServiceLimits& services = {})
         : tx_(limits, profile),
           loop_(tx_, limits.fast_age_ms),
           config_(tx_, {simulated_part()}),
-          arm_validity_ms_(limits.arm_validity_ms) {
+          arm_validity_ms_(limits.arm_validity_ms),
+          fans_(kSimulatedFans, services.fans),
+          shed_(services.shed) {
         healthy_.fill(true);
         if (!state_dir.empty()) {
             store_ = std::make_unique<StateStore>(state_dir);
@@ -44,13 +58,27 @@ public:
                 kept_revision_ = stored.revision;
             }
             restore_after_restart(tx_, status, stored);
+            fan_store_ = std::make_unique<StateStore>(state_dir, "fans");
+            StoredState hours;
+            const LoadStatus fans_status = fan_store_->load(hours);
+            if (fans_status == LoadStatus::Loaded) {
+                fans_.restore(hours.document);
+            } else if (fans_status == LoadStatus::Damaged) {
+                fans_.forget();
+            }
         }
     }
 
     const Transmitter& transmitter() const { return tx_; }
 
+    // Writes what is pending of the fan hours; for a clean end of the program.
+    void flush() { keep_fans(true); }
+
     // Start up on the first call; then one pass: fresh readings of the bench and the rules of the state machine.
     void step(std::uint64_t now_ms) {
+        // A clock that goes back adds no time.
+        const std::uint64_t elapsed = stepped_ && now_ms > now_ ? now_ms - now_ : 0;
+        stepped_ = true;
         now_ = now_ms;
         read_bench();
         if (tx_.state() == TxState::BootSafe) {
@@ -62,7 +90,10 @@ public:
         if (tx_.state() == TxState::ArmPending) {
             arm_id_ = tx_.arm_tested(healthy_[static_cast<std::size_t>(Condition::InterlockOk)], now_);
         }
+        shed_.sample(switches_, now_, input_mv_, load_pct_, copying_);
+        fans_.advance(elapsed, fan_rpm_, alarm_active());
         keep();
+        keep_fans(false);
     }
 
     // One console line; the answer says what happened.
@@ -111,7 +142,68 @@ public:
         if (word == "state") {
             return describe();
         }
-        return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, quit";
+        if (word == "supply") {
+            std::string load;
+            in >> load;
+            if (target == "unread") {
+                input_mv_.reset();
+                load_pct_.reset();
+                return describe();
+            }
+            std::uint32_t mv = 0;
+            std::uint32_t pct = 0;
+            if (!number(target, mv) || !number(load, pct)) {
+                return "refused: supply MILLIVOLTS LOAD_PERCENT, or supply unread";
+            }
+            input_mv_ = mv;
+            load_pct_ = pct;
+            return describe();
+        }
+        if (word == "usb" || word == "copy") {
+            if (target != "on" && target != "off") {
+                return "refused: on or off";
+            }
+            if (word == "copy") {
+                copying_ = target == "on";
+            } else if (shed_.level() > 0) {
+                return "refused: loads are switched off to save power";
+            } else if (!switches_.set(ShedLoad::ServiceUsb, target == "on")) {
+                return "refused: not written";
+            }
+            return describe();
+        }
+        if (word == "fan" || word == "fan-reset") {
+            std::uint32_t fan = 0;
+            std::string rest;
+            std::getline(in, rest);
+            if (!number(target, fan) || fan == 0 || fan > fans_.count()) {
+                return "refused: unknown fan";
+            }
+            if (word == "fan-reset") {
+                if (!fans_.reset(fan - 1, rest)) {
+                    return "refused: a reason is needed";
+                }
+                keep_fans(false);
+                return describe();
+            }
+            const std::string value = detail::trim(rest);
+            std::uint32_t rpm = 0;
+            if (value == "unread") {
+                fan_rpm_[fan - 1].reset();
+            } else if (number(value, rpm)) {
+                fan_rpm_[fan - 1] = rpm;
+            } else {
+                return "refused: fan NUMBER RPM, or fan NUMBER unread";
+            }
+            return describe();
+        }
+        if (word == "fan-test") {
+            const bool started = fans_.order_test(alarm_active());
+            keep_fans(false);
+            return started ? describe() : "refused: fan test " + std::string(fan_test_name(fans_.test()));
+        }
+        return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, "
+               "supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, quit";
     }
 
     // The mute of the socket. The simulated RF follows the state, so it is confirmed when the state holds no RF.
@@ -153,7 +245,7 @@ public:
                "\",\"rf_requested\":" + word(tx_.rf_requested()) + ",\"fault\":\"" + tx_.fault() +
                "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
                ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
-               ",\"state_saved\":" + word(!save_failed_) + ",\"blockers\":\"" + blocker_names() + "\",\"simulated\":true}\n";
+               ",\"state_saved\":" + word(!save_failed_) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + ",\"simulated\":true}\n";
     }
 
     std::string describe() const {
@@ -165,6 +257,55 @@ public:
     }
 
 private:
+    static bool number(const std::string& text, std::uint32_t& out) {
+        if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) {
+            return false;
+        }
+        out = static_cast<std::uint32_t>(std::stoul(text));
+        return true;
+    }
+
+    // Anything that is already wrong: the periodic fan test waits.
+    bool alarm_active() const {
+        for (const bool one : healthy_) {
+            if (!one) {
+                return true;
+            }
+        }
+        return !tx_.fault().empty() || shed_.level() > 0;
+    }
+
+    // The loads, the fans and their alarms, as members of the state line.
+    std::string service_fields() const {
+        const auto word = [](bool value) { return std::string(value ? "true" : "false"); };
+        const char* const levels[] = {"NONE", "USB_SERVICE", "USB_SERVICE_AND_LEDS"};
+        std::string hours;
+        for (std::size_t i = 0; i < fans_.count(); ++i) {
+            const auto ran = fans_.hours(i);
+            hours += (i == 0 ? "" : ",") + (ran ? std::to_string(*ran) : std::string("null"));
+        }
+        std::string alarms = shed_.level() > 0 ? "PWR_LOAD_SHED" : "";
+        if (fans_.change_due()) {
+            alarms += alarms.empty() ? "FAN_CHANGE_DUE" : " FAN_CHANGE_DUE";
+        }
+        return "\"load_shed\":\"" + std::string(levels[shed_.level()]) +
+               "\",\"service_usb\":" + word(switches_.on(ShedLoad::ServiceUsb)) +
+               ",\"front_leds\":" + word(switches_.on(ShedLoad::FrontLeds)) + ",\"fan_hours\":[" + hours +
+               "],\"fan_test\":\"" + fan_test_name(fans_.test()) + "\",\"fans_saved\":" +
+               word(fan_store_ != nullptr && !fan_save_failed_) + ",\"alarms\":\"" + alarms + "\"";
+    }
+
+    // Writes the fan record when it is due, or when asked to; a failed save is shown and tried again.
+    void keep_fans(bool now) {
+        if (fan_store_ == nullptr || (!now && !fans_.save_due())) {
+            return;
+        }
+        fan_save_failed_ = !fan_store_->save({0, "", 0, fans_.record()});
+        if (!fan_save_failed_) {
+            fans_.saved();
+        }
+    }
+
     // The one simulated part of a configuration: it holds what it was last given.
     ConfigPart simulated_part() {
         return {"simulated",
@@ -223,6 +364,16 @@ private:
     std::uint64_t now_ = 0;
     std::uint32_t arm_id_ = 0;
     std::uint32_t arm_validity_ms_ = 0;
+    bool stepped_ = false;
+    FanService fans_;
+    std::unique_ptr<StateStore> fan_store_;
+    bool fan_save_failed_ = false;
+    FanReadings fan_rpm_ = FanReadings(kSimulatedFans, 3000u);
+    LoadShedder shed_;
+    SimulatedShedSwitches switches_;
+    std::optional<std::uint32_t> input_mv_ = 24000;
+    std::optional<std::uint32_t> load_pct_ = 40;
+    bool copying_ = false;
 };
 
 }  // namespace synwave::control

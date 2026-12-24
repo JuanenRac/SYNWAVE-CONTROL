@@ -142,8 +142,9 @@ inline bool write_synced(const std::string& path, const std::string& data) {
 
 class StateStore {
 public:
-    // `directory` has to exist.
-    explicit StateStore(const std::string& directory) : paths_{directory + "/state.a", directory + "/state.b"} {}
+    // `directory` has to exist. `name` keeps another record beside the state, with the same two copies.
+    explicit StateStore(const std::string& directory, const std::string& name = "state")
+        : paths_{directory + "/" + name + ".a", directory + "/" + name + ".b"} {}
 
     LoadStatus load(StoredState& state) {
         bool any = false;

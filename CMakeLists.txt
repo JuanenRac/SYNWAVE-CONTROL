@@ -24,7 +24,8 @@ set(SYNWAVE_DEFAULTS_CFG_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_default
 set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_control_limits test_control_config_hardening
     test_supervisor_mute test_mute_feedback test_swctrl_client
     test_holdover test_protection test_transmitter_state test_supervisor_arming test_node_registry
-    test_decision_loop test_state_store test_config_coordinator)
+    test_decision_loop test_state_store test_config_coordinator
+    test_fan_service test_load_shed)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)

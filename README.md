@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20 |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 20 (`ctest`) |
+| Tests | 22 (`ctest`) |
 
 ## 📡 What it is
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologie | C++20 |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
-| Test | 20 (`ctest`) |
+| Test | 22 (`ctest`) |
 
 ## 📡 Che cos'è
 
