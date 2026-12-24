@@ -32,7 +32,7 @@ GPL-3.0-or-later - see LICENSE
 
 ---
 
-**Stato reale:** Questo repository è uno scheletro. Non è implementato nulla oltre a quanto elencato sotto e nulla è stato eseguito su hardware SYNWAVE reale.
+**Stato reale:** Questo repository è in una fase iniziale. È implementato solo quanto elencato sotto e nulla è stato eseguito su hardware SYNWAVE reale.
 
 ---
 
@@ -41,7 +41,7 @@ GPL-3.0-or-later - see LICENSE
 | | |
 |---|---|
 | Versione | `0.0.3` |
-| Maturità | Scheletro |
+| Maturità | Fase iniziale |
 | Tecnologie | C++20 |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
@@ -77,7 +77,7 @@ Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto, pu
 
 | Voce | Stato |
 |---|---|
-| Scheletro, test e CI | 🟡 |
+| Struttura, test e CI | 🟡 |
 | Funzioni | 🟡 |
 | Validazione su hardware reale | 🔴 |
 

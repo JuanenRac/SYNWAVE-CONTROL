@@ -19,5 +19,5 @@
   "parent": "SYNWAVE-CORE",
   "native_version": "0.0.3",
   "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
-  "notes": "Simulator models: host twin of the transmitter and a supervisor with start, mute and stop orders, tested with deterministic scenarios. Nothing has run on SYNWAVE hardware."
+  "notes": "Device interface with a simulated FPGA link, a host twin of the transmitter and a supervisor with start, mute and stop orders, tested with deterministic scenarios; simulation only. Nothing has run on SYNWAVE hardware."
 }
