@@ -4,12 +4,13 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Keeps include/synwave/shared.hpp equal to the lists of states, codes and permissions that SYNWAVE-CORE writes as code.
+"""Keeps equal to SYNWAVE-CORE the lists of states, codes and permissions, the definitions of the frame to the FPGA and
+the test vectors of that frame.
 
-    python tools/sync_contracts.py            # copies it from SYNWAVE-CORE, next to this repository
-    python tools/sync_contracts.py --check    # exit 1 when the copy differs from SYNWAVE-CORE
+    python tools/sync_contracts.py            # copies them from SYNWAVE-CORE, next to this repository
+    python tools/sync_contracts.py --check    # exit 1 when a copy differs from SYNWAVE-CORE
 
-Edit a list in SYNWAVE-CORE, never in the copy. tools/contracts/SOURCE.json records the digest of the copy; the test
+Edit a list in SYNWAVE-CORE, never in the copy. tools/contracts/SOURCE.json records the digest of each copy; the test
 `shared_lists` compares it, without SYNWAVE-CORE.
 """
 from __future__ import annotations
@@ -21,8 +22,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = Path("schemas") / "generated" / "shared.hpp"  # inside SYNWAVE-CORE
-TARGET = ROOT / "include" / "synwave" / "shared.hpp"
+# file inside SYNWAVE-CORE/schemas/generated -> copy of this repository
+COPIES = {"shared.hpp": "include/synwave/shared.hpp", "frame.hpp": "include/synwave/frame.hpp",
+          "frame-vectors.txt": "tests/frame_vectors.txt"}
 RECORD = ROOT / "tools" / "contracts" / "SOURCE.json"
 
 
@@ -35,19 +37,23 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--core", type=Path, default=ROOT.parent / "SYNWAVE-CORE")
     options = parser.parse_args()
-    wanted = text_of(options.core / SOURCE)
-    if wanted is None:
-        print(f"CONTRACTS=FAIL no {SOURCE.as_posix()} in {options.core}", file=sys.stderr)
-        return 1
+    wanted = {}
+    for name in COPIES:
+        wanted[name] = text_of(options.core / "schemas" / "generated" / name)
+        if wanted[name] is None:
+            print(f"CONTRACTS=FAIL no schemas/generated/{name} in {options.core}", file=sys.stderr)
+            return 1
     if options.check:
-        same = wanted == text_of(TARGET)
-        print("CONTRACTS=PASS" if same else "CONTRACTS=FAIL differs: include/synwave/shared.hpp")
-        return 0 if same else 1
-    TARGET.write_text(wanted, encoding="utf-8", newline="\n")
+        differs = [target for name, target in COPIES.items() if wanted[name] != text_of(ROOT / target)]
+        print("CONTRACTS=PASS" if not differs else f"CONTRACTS=FAIL differs: {', '.join(differs)}")
+        return 1 if differs else 0
+    for name, target in COPIES.items():
+        (ROOT / target).write_text(wanted[name], encoding="utf-8", newline="\n")
     RECORD.parent.mkdir(parents=True, exist_ok=True)
-    record = {"source": "SYNWAVE-CORE", "sha256": {"shared.hpp": hashlib.sha256(wanted.encode("utf-8")).hexdigest()}}
+    record = {"source": "SYNWAVE-CORE",
+              "sha256": {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in wanted.items()}}
     RECORD.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print("CONTRACTS=PASS copied=1")
+    print(f"CONTRACTS=PASS copied={len(COPIES)}")
     return 0
 
 

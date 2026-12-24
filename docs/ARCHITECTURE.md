@@ -14,6 +14,10 @@ Flow: Services (requests) -> SYNWAVE-CONTROL (hardware abstraction) -> Devices (
 
 Scenarios covered by the host tests: start, arming and activation, RF inhibit with hysteresis, interlock (running and starting), lost and briefly interrupted telemetry, sensor dropout (short and long), stuck and out-of-range sensor, cooling failure, start retries and their limit, a stage slower than its timeout, the order of the stop, refused starts and repeatability from a seed. Nothing here has run on hardware.
 
+## Link to the FPGA
+
+The frame codec and a simulated FPGA with its driver are described in [FPGA_LINK.md](FPGA_LINK.md). Simulation only.
+
 ## Today
 
 A device interface and a simulated FPGA link that starts muted, can be muted on request, mutes again on reset or lost heartbeat and reports whether its heartbeat is alive. A host twin of the transmitter (three power stages with latency, heartbeat, interlock, temperature sensor and injectable faults) with a supervisor that starts, mutes and stops it in a configured order. A configuration file read strictly (unknown keys and inconsistent limits are refused) and deterministic scenarios with a fixed seed. Simulation only, with tests. The supervisor never unmutes the RF by itself. It takes a mute order, also through a local Linux socket that only exists when configured and that a simulated supervisor program serves, and it has a slow discipline of the reference oscillator that is off by default and cannot be enabled until its values are chosen. In the same simulation it has protections of the power amplifier, its supply and the RF measurement, a mute confirmed by three readings, the external reference rule with holdover, a resume check that is off by default and a read-only check of the control registers. A supervisor without protections or limits starts no power stage. A simulated supervisor has the transmitter states, with arming and activating as two separate orders; it too runs only in simulation. It also has a simulated registry of the nodes of the unit, with no path to the RF.
