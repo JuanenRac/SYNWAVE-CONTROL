@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Simulated supervisor: an offer to resume after a mains cut (`continuity.hpp`, `docs/CONTINUITY.md`). Off unless a settings file switches it on; it never arms or gives the RF, and the usual arm and activate orders take it. Simulation only.
+- Simulated supervisor: reserve unit over the network. It takes what the other unit reports, raises an alarm when it is lost or failed and, only when switched on, offers to take over, never while both could be on air. Simulation only.
+- Simulated supervisor: black box (`blackbox.hpp`). The last minute and 30 s after a latched fault are written to a bounded set of captures with keep marks. Simulation only.
+- Supervisor socket: `continuity.get` and the `peer` report; neither orders anything.
+
 - README (eight languages): the number of automated tests is the one the CI of main runs.
 
 ## [0.0.4] - FPGA link on the host and a fuller simulated supervisor

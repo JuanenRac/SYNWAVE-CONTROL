@@ -17,7 +17,9 @@
 #include <sstream>
 #include <string>
 
+#include "synwave/blackbox.hpp"
 #include "synwave/config_coordinator.hpp"
+#include "synwave/continuity.hpp"
 #include "synwave/decision_loop.hpp"
 #include "synwave/fan_service.hpp"
 #include "synwave/level_ceiling.hpp"
@@ -35,6 +37,9 @@ inline constexpr std::size_t kSimulatedFans = 4;
 struct ServiceLimits {
     FanLimits fans;
     ShedLimits shed;
+    ContinuityOptions continuity{};  // everything off
+    BootCause boot_cause = BootCause::Unknown;
+    BlackBoxLimits blackbox{};
 };
 
 class SimulatedSupervisor {
@@ -47,7 +52,10 @@ public:
           config_(tx_, {simulated_part()}),
           arm_validity_ms_(limits.arm_validity_ms),
           fans_(kSimulatedFans, services.fans),
-          shed_(services.shed) {
+          shed_(services.shed),
+          continuity_(services.continuity),
+          peer_(services.continuity, 0),
+          uses_reference_(profile.uses_reference) {
         healthy_.fill(true);
         if (!state_dir.empty()) {
             store_ = std::make_unique<StateStore>(state_dir);
@@ -70,7 +78,11 @@ public:
             } else if (fans_status == LoadStatus::Damaged) {
                 fans_.forget();
             }
+            resume_ = std::make_unique<ResumeAdvisor>(state_dir, continuity_);
+            resume_->boot(services.boot_cause);
+            blackbox_ = std::make_unique<BlackBox>(state_dir + "/blackbox", services.blackbox);
         }
+        seen_fault_ = tx_.fault();
     }
 
     const Transmitter& transmitter() const { return tx_; }
@@ -79,8 +91,46 @@ public:
     // blocks arming in any case.
     void require_ceiling(bool required) { ceiling_required_ = required; }
 
-    // Writes what is pending of the fan hours; for a clean end of the program.
-    void flush() { keep_fans(true); }
+    // Writes what is pending of the fan hours and of the black box; for a clean end of the program.
+    void flush() {
+        keep_fans(true);
+        if (blackbox_ != nullptr) {
+            blackbox_->flush();
+        }
+        if (resume_ != nullptr) {
+            resume_->clean_shutdown();
+        }
+    }
+
+    // The time of day in seconds, for what has to be counted across restarts. Without it the time of the run is used.
+    void set_wall_clock(std::int64_t seconds) { wall_s_ = seconds; }
+
+    // Sets or clears the keep mark of a black box capture.
+    bool keep_capture(const std::string& id, bool kept) { return blackbox_ != nullptr && blackbox_->mark(id, kept); }
+
+    // What the other unit says of itself. It only changes what is offered and shown.
+    std::string peer_order(const PeerReport& report) {
+        peer_.report(report, seconds());
+        peer_seen_ = true;
+        return detail::supervisor_answer("completed", "noted");
+    }
+
+    // What is offered after a mains cut and as the reserve, and the black box. An offer is only information.
+    std::string continuity_line() {
+        read_bench();
+        const Offer resume = resume_offer();
+        const Offer standby = standby_offer();
+        const auto word = [](bool value) { return std::string(value ? "true" : "false"); };
+        return "{\"v\":1,\"status\":\"completed\",\"resume\":\"" + std::string(offer_name(resume.state)) +
+               "\",\"resume_reason\":\"" + resume.reason +
+               "\",\"was_on_air_at_cut\":" + word(resume_ != nullptr && resume_->was_on_air_at_cut()) +
+               ",\"standby\":\"" + offer_name(standby.state) + "\",\"standby_reason\":\"" + standby.reason +
+               "\",\"peer_alarm\":\"" + (peer_watched() ? peer_.alarm(seconds()) : std::string()) +
+               "\",\"blackbox_last\":\"" + (blackbox_ != nullptr ? blackbox_->last_id() : std::string()) +
+               "\",\"blackbox_capturing\":" + word(blackbox_ != nullptr && blackbox_->capturing()) +
+               ",\"blackbox_write_errors\":" + std::to_string(blackbox_ != nullptr ? blackbox_->write_errors() : 0) +
+               ",\"simulated\":true}\n";
+    }
 
     // Start up on the first call; then one pass: fresh readings of the bench and the rules of the state machine.
     void step(std::uint64_t now_ms) {
@@ -95,6 +145,10 @@ public:
             tx_.self_test_done(true);
         }
         loop_.turn(now_);
+        if (resume_ != nullptr) {
+            resume_offer();  // the settling time runs although nobody asks
+            resume_->observe(tx_.on_air(), seconds());
+        }
         if (tx_.state() == TxState::ArmPending) {
             arm_id_ = tx_.arm_tested(healthy_[static_cast<std::size_t>(Condition::InterlockOk)], now_);
         }
@@ -102,6 +156,7 @@ public:
         fans_.advance(elapsed, fan_rpm_, alarm_active());
         keep();
         keep_fans(false);
+        record_blackbox();
     }
 
     // One console line; the answer says what happened.
@@ -127,13 +182,52 @@ public:
             return describe();
         }
         if (word == "activate") {
-            return tx_.activate(arm_id_, now_) ? describe() : "refused: " + why_not();
+            if (!tx_.activate(arm_id_, now_)) {
+                return "refused: " + why_not();
+            }
+            note_on_air();
+            return describe();
+        }
+        if (word == "continuity") {
+            return continuity_line();
+        }
+        if (word == "local-only" && (target == "on" || target == "off")) {
+            local_only_ = target == "on";
+            return describe();
+        }
+        if (word == "peer") {
+            PeerReport report;
+            std::uint32_t values[4] = {};
+            std::string rest[4];
+            rest[0] = target;
+            in >> rest[1] >> rest[2] >> rest[3];
+            std::string revision;
+            in >> revision;
+            for (int i = 0; i < 4; ++i) {
+                if (!number(rest[i], values[i]) || values[i] > 1) {
+                    return "refused: peer ON_AIR FAILED MUTED LOCAL_ONLY REVISION";
+                }
+            }
+            if (!number(revision, report.config_revision)) {
+                return "refused: peer ON_AIR FAILED MUTED LOCAL_ONLY REVISION";
+            }
+            report.on_air = values[0] == 1;
+            report.failed = values[1] == 1;
+            report.muted_confirmed = values[2] == 1;
+            report.local_only = values[3] == 1;
+            peer_order(report);
+            return describe();
+        }
+        if (word == "blackbox-keep" || word == "blackbox-free") {
+            return keep_capture(target, word == "blackbox-keep") ? describe() : "refused: unknown capture";
         }
         if (word == "stop") {
+            cancel_resume();
             tx_.stop();
             return describe();
         }
         if (word == "mute") {
+            cancel_resume();
             tx_.mute();
             return describe();
         }
@@ -220,11 +314,13 @@ public:
         }
         return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, "
                "supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, "
-               "ceiling DBM [raise], quit";
+               "ceiling DBM [raise], continuity, local-only on|off, peer ON_AIR FAILED MUTED LOCAL_ONLY REVISION, "
+               "blackbox-keep ID, blackbox-free ID, quit";
     }
 
     // The mute of the socket. The simulated RF follows the state, so it is confirmed when the state holds no RF.
     MuteResult mute() {
+        cancel_resume();
         loop_.request_mute();
         loop_.turn(now_);
         keep();
@@ -255,6 +351,7 @@ public:
             return detail::supervisor_answer("rejected", why_not());
         }
         keep();
+        note_on_air();
         return detail::supervisor_answer("completed", "on air");
     }
 
@@ -294,6 +391,66 @@ public:
     }
 
 private:
+    std::int64_t seconds() const { return wall_s_ ? *wall_s_ : static_cast<std::int64_t>(now_ / 1000); }
+
+    bool peer_watched() const { return peer_seen_ || continuity_.standby_unit; }
+
+    Offer resume_offer() {
+        if (resume_ == nullptr) {
+            return {OfferState::Off, "no state directory"};
+        }
+        const TxState state = tx_.state();
+        ResumeConditions conditions;
+        conditions.no_fault = tx_.fault().empty();
+        conditions.interlock_closed = healthy_[static_cast<std::size_t>(Condition::InterlockOk)];
+        conditions.lock = local_only_ ? LocalOnlyLock::Set : LocalOnlyLock::Clear;
+        conditions.reference_ok = healthy_[static_cast<std::size_t>(Condition::ReferenceOk)];
+        conditions.needs_reference = uses_reference_;
+        conditions.peer_silent = !peer_watched() || peer_.peer_silent(seconds());
+        conditions.ready = (state == TxState::DisarmedReady || state == TxState::ArmPending || state == TxState::ArmedMuted) &&
+                           tx_.blockers(now_).empty() && !ceiling_blocks();
+        return resume_->advise(conditions, seconds());
+    }
+
+    Offer standby_offer() {
+        StandbyConditions own;
+        own.ready = tx_.state() == TxState::DisarmedReady && tx_.blockers(now_).empty() && !ceiling_blocks();
+        own.lock = local_only_ ? LocalOnlyLock::Set : LocalOnlyLock::Clear;
+        own.config_revision = config_.revision();
+        // The simulated bench: the changeover switch is on this side and the other unit is not heard on air.
+        own.switch_on_own_side = true;
+        own.peer_signal_absent = true;
+        own.reference_ok = healthy_[static_cast<std::size_t>(Condition::ReferenceOk)];
+        own.needs_reference = uses_reference_;
+        return peer_.advise(own, seconds());
+    }
+
+    // An activation takes the standing offer at once, so that a cut right after it still finds the unit on air.
+    void note_on_air() {
+        if (resume_ != nullptr) {
+            resume_->observe(true, seconds());
+        }
+    }
+
+    void cancel_resume() {
+        if (resume_ != nullptr) {
+            resume_->cancel();
+        }
+    }
+
+    void record_blackbox() {
+        if (blackbox_ == nullptr) {
+            return;
+        }
+        std::string line = state_line();
+        line.pop_back();
+        blackbox_->sample(now_, line);
+        if (!tx_.fault().empty() && seen_fault_.empty()) {
+            blackbox_->trigger(now_, tx_.fault());
+        }
+        seen_fault_ = tx_.fault();
+    }
+
     static bool number(const std::string& text, std::uint32_t& out) {
         if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) {
             return false;
@@ -473,6 +630,15 @@ private:
     std::optional<std::uint32_t> input_mv_ = 24000;
     std::optional<std::uint32_t> load_pct_ = 40;
     bool copying_ = false;
+    ContinuityOptions continuity_;
+    StandbyWatch peer_;
+    std::unique_ptr<ResumeAdvisor> resume_;
+    std::unique_ptr<BlackBox> blackbox_;
+    std::optional<std::int64_t> wall_s_;
+    std::string seen_fault_;
+    bool uses_reference_ = true;
+    bool local_only_ = false;
+    bool peer_seen_ = false;
 };
 
 }  // namespace synwave::control
