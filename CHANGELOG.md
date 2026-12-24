@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.4] - FPGA link on the host and a fuller simulated supervisor
+
 - Simulated supervisor: by default nothing is armed while no ceiling of the output level is stored; `--no-require-ceiling` switches that off. Simulation only.
 - Link to the FPGA on a host (`docs/FPGA_LINK.md`): a frame codec that reproduces the shared cases of SYNWAVE-CORE, the `FpgaDevice` interface and `SimFpgaDevice` with mailbox, session, heartbeat, channels of signal blocks, time and faults on request. It never arms. `tools/sync_contracts.py` also copies `frame.hpp` and the test vectors. Simulation only.
 - Simulated supervisor: its socket takes the ceiling of the output level (`{"v":1,"action":"ceiling","level_dbm":N}`), so that SYNWAVE-SERVER keeps the same one. Lowering is always taken; raising it, or setting the first one, needs `"raise":true` and the program started with `--socket-arm`. Only while disarmed; it gives no RF and arms nothing.
