@@ -109,6 +109,33 @@ bool damaged_record_blocks_arming() {
     return true;
 }
 
+bool orders_of_the_socket() {
+    SimulatedSupervisor unit(limits(), {}, fresh_folder("synwave-ceiling-socket"));
+    unit.step(0);
+    bool raise_taken = true;
+    const MuteOrder mute = [] { return MuteResult::Confirmed; };
+    const CeilingOrder order = [&](int tenths, bool raise) { return unit.ceiling_order(tenths, raise, raise_taken); };
+    const auto say = [&](const std::string& line) { return answer_supervisor_line(line, mute, {}, {}, order); };
+    const auto set = [&](const std::string& rest) { return say("{\"v\":1,\"action\":\"ceiling\"," + rest + "}"); };
+
+    CHECK(has(set("\"level_dbm\":10"), "raising the ceiling needs the word raise"));
+    CHECK(has(set("\"level_dbm\":10,\"raise\":true"), "\"completed\""));
+    CHECK(has(unit.state_line(), "\"level_ceiling_dbm\":10.0"));
+    raise_taken = false;
+    CHECK(has(set("\"level_dbm\":12,\"raise\":true"), "not taken over this socket"));
+    CHECK(has(set("\"level_dbm\":12"), "rejected"));
+    CHECK(has(set("\"level_dbm\":-3.2"), "\"completed\""));
+    CHECK(has(unit.state_line(), "\"level_ceiling_dbm\":-3.2"));
+    for (const char* bad : {"\"level_dbm\":41", "\"level_dbm\":\"5\"", "\"level_dbm\":1.25", "\"level_dbm\":5,\"raise\":1",
+                            "\"level_dbm\":5,\"level_dbm\":5", "\"raise\":true", "\"level_dbm\":5,\"arm_id\":1"}) {
+        CHECK(has(set(bad), "not a version 1 request"));
+    }
+    CHECK(has(unit.state_line(), "\"level_ceiling_dbm\":-3.2"));
+    // Without the callback the order does not exist.
+    CHECK(has(answer_supervisor_line("{\"v\":1,\"action\":\"ceiling\",\"level_dbm\":0}", mute), "rejected"));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -116,5 +143,6 @@ int main() {
                       {"level texts", texts},
                       {"the supervisor keeps it", supervisor_keeps_it},
                       {"arming without one", arming_without_one},
-                      {"a damaged record", damaged_record_blocks_arming}});
+                      {"a damaged record", damaged_record_blocks_arming},
+                      {"the order of the socket", orders_of_the_socket}});
 }

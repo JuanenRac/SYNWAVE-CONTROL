@@ -5,8 +5,8 @@
 // =============================================================================
 // SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
 // [--require-ceiling] (no arming without a stored level ceiling; off by default) [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
-// Console orders on standard input; the socket, when given, takes the mute and state.get, and "arm" and "activate" only
-// with --socket-arm (off by default). It ends with "quit" or at the end of the input.
+// Console orders on standard input; the socket, when given, takes the mute, state.get and a lower ceiling of the output
+// level, and "arm", "activate" and a higher ceiling only with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
 #include <unistd.h>
 
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
         air.arm = [&] { return supervisor.arm_order(); };
         air.activate = [&](std::uint32_t arm_id) { return supervisor.activate_order(arm_id); };
     }
+    const CeilingOrder ceiling = [&](int tenths, bool raise) { return supervisor.ceiling_order(tenths, raise, socket_arm); };
     const auto start = std::chrono::steady_clock::now();
     const auto now_ms = [&] {
         return static_cast<std::uint64_t>(
@@ -76,7 +77,7 @@ int main(int argc, char** argv) {
     std::string pending;
     for (;;) {
         supervisor.step(now_ms());
-        socket.serve_once(0, mute, state, air);
+        socket.serve_once(0, mute, state, air, ceiling);
         pollfd input{STDIN_FILENO, POLLIN, 0};
         if (poll(&input, 1, period_ms) <= 0) {
             continue;
