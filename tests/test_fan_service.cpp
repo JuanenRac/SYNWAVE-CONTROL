@@ -95,6 +95,7 @@ bool the_supervisor_keeps_the_hours_across_a_restart() {
     Scratch scratch("restart");
     {
         SimulatedSupervisor supervisor(tx_limits(), {}, scratch.path(), {fan_limits(), {}});
+        supervisor.require_ceiling(false);
         supervisor.step(0);
         supervisor.step(1000 * kHour);
         const std::string line = supervisor.state_line();
@@ -104,16 +105,19 @@ bool the_supervisor_keeps_the_hours_across_a_restart() {
     }
     {
         SimulatedSupervisor supervisor(tx_limits(), {}, scratch.path(), {fan_limits(), {}});
+        supervisor.require_ceiling(false);
         supervisor.step(0);
         CHECK(supervisor.state_line().find("\"fan_hours\":[1000,1000,1000,1000]") != std::string::npos);
         CHECK(supervisor.command("fan-reset 1 changed").find("refused") == std::string::npos);
     }
     SimulatedSupervisor supervisor(tx_limits(), {}, scratch.path(), {fan_limits(), {}});
+    supervisor.require_ceiling(false);
     CHECK(supervisor.state_line().find("\"fan_hours\":[0,1000,1000,1000]") != std::string::npos);
     // Both copies damaged: unknown.
     std::filesystem::resize_file(scratch.dir / "fans.a", 3);
     std::filesystem::resize_file(scratch.dir / "fans.b", 3);
     SimulatedSupervisor damaged(tx_limits(), {}, scratch.path(), {fan_limits(), {}});
+    damaged.require_ceiling(false);
     CHECK(damaged.state_line().find("\"fan_hours\":[null,null,null,null]") != std::string::npos);
     return true;
 }

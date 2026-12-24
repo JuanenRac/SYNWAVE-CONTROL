@@ -76,6 +76,7 @@ bool a_record_that_cannot_be_read_comes_back_latched() {
     CHECK(store.save({0, "", 1, "first"}));
     cut(scratch.dir / "state.a", 3);
     SimulatedSupervisor sim(limits(), {}, scratch.path());
+    sim.require_ceiling(false);
     sim.step(0);
     CHECK(sim.transmitter().state() == TxState::FaultLatched);
     CHECK(sim.transmitter().fault() == "STATE_UNREADABLE");
@@ -87,6 +88,7 @@ bool a_restart_on_air_comes_back_disarmed_and_a_latched_fault_latched() {
     Scratch scratch("restart");
     {
         SimulatedSupervisor sim(limits(), {}, scratch.path());
+        sim.require_ceiling(false);
         sim.step(0);
         CHECK(sim.command("config profile-1") != "");
         sim.command("arm");
@@ -95,6 +97,7 @@ bool a_restart_on_air_comes_back_disarmed_and_a_latched_fault_latched() {
     }
     {
         SimulatedSupervisor sim(limits(), {}, scratch.path());
+        sim.require_ceiling(false);
         sim.step(0);
         CHECK(sim.transmitter().state() == TxState::DisarmedReady);
         CHECK(!sim.transmitter().rf_requested());
@@ -105,6 +108,7 @@ bool a_restart_on_air_comes_back_disarmed_and_a_latched_fault_latched() {
         CHECK(sim.transmitter().state() == TxState::FaultLatched);
     }
     SimulatedSupervisor sim(limits(), {}, scratch.path());
+    sim.require_ceiling(false);
     sim.step(0);
     CHECK(sim.transmitter().state() == TxState::FaultLatched);
     CHECK(sim.transmitter().fault() == "INTERLOCK_OK");

@@ -90,12 +90,16 @@ bool supervisor_keeps_it() {
 bool arming_without_one() {
     const std::string folder = fresh_folder("synwave-ceiling-required");
     SimulatedSupervisor unit(limits(), {}, folder);
-    unit.require_ceiling();
     unit.step(0);
     CHECK(has(unit.command("arm"), "refused: no level ceiling"));
     CHECK(has(unit.arm_order(), "no level ceiling"));
     unit.command("ceiling 0 raise");
     CHECK(has(unit.command("arm"), "ARMED_MUTED"));
+
+    SimulatedSupervisor off(limits(), {}, fresh_folder("synwave-ceiling-not-required"));
+    off.require_ceiling(false);
+    off.step(0);
+    CHECK(has(off.command("arm"), "ARMED_MUTED"));
     return true;
 }
 
