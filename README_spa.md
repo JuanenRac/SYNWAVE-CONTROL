@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 23 (`ctest`) |
+| Pruebas | 25 (`ctest`) |
 
 ## 📡 Qué es
 
