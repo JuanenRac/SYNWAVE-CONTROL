@@ -13,12 +13,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
 #include "synwave/config_coordinator.hpp"
 #include "synwave/decision_loop.hpp"
 #include "synwave/fan_service.hpp"
+#include "synwave/level_ceiling.hpp"
 #include "synwave/load_shed.hpp"
 #include "synwave/state_store.hpp"
 #include "synwave/supervisor_protocol.hpp"
@@ -58,6 +60,8 @@ public:
                 kept_revision_ = stored.revision;
             }
             restore_after_restart(tx_, status, stored);
+            ceiling_store_ = std::make_unique<StateStore>(state_dir, "ceiling");
+            load_ceiling();
             fan_store_ = std::make_unique<StateStore>(state_dir, "fans");
             StoredState hours;
             const LoadStatus fans_status = fan_store_->load(hours);
@@ -70,6 +74,10 @@ public:
     }
 
     const Transmitter& transmitter() const { return tx_; }
+
+    // Nothing may be armed while no ceiling of the output level is stored. Off unless asked for: a damaged record
+    // blocks arming in any case.
+    void require_ceiling() { ceiling_required_ = true; }
 
     // Writes what is pending of the fan hours; for a clean end of the program.
     void flush() { keep_fans(true); }
@@ -103,7 +111,15 @@ public:
         std::string target;
         in >> word >> target;
         read_bench();
+        if (word == "ceiling") {
+            std::string third;
+            in >> third;
+            return set_ceiling(target, third == "raise");
+        }
         if (word == "arm") {
+            if (ceiling_blocks()) {
+                return "refused: no level ceiling";
+            }
             if (!tx_.request_arm(now_)) {
                 return "refused: " + why_not();
             }
@@ -203,7 +219,8 @@ public:
             return started ? describe() : "refused: fan test " + std::string(fan_test_name(fans_.test()));
         }
         return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, "
-               "supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, quit";
+               "supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, "
+               "ceiling DBM [raise], quit";
     }
 
     // The mute of the socket. The simulated RF follows the state, so it is confirmed when the state holds no RF.
@@ -217,6 +234,9 @@ public:
     // The first order over the socket: the same as "arm" at the console. A refusal names the state and what is missing.
     std::string arm_order() {
         read_bench();
+        if (ceiling_blocks()) {
+            return detail::supervisor_answer("rejected", "no level ceiling");
+        }
         if (!tx_.request_arm(now_)) {
             return detail::supervisor_answer("rejected", why_not());
         }
@@ -245,7 +265,8 @@ public:
                "\",\"rf_requested\":" + word(tx_.rf_requested()) + ",\"fault\":\"" + tx_.fault() +
                "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
                ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
-               ",\"state_saved\":" + word(!save_failed_) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + ",\"simulated\":true}\n";
+               ",\"state_saved\":" + word(!save_failed_) + ",\"level_ceiling_dbm\":" +
+               (ceiling_tenths_ ? level_text(*ceiling_tenths_) : std::string("null")) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + ",\"simulated\":true}\n";
     }
 
     std::string describe() const {
@@ -263,6 +284,62 @@ private:
         }
         out = static_cast<std::uint32_t>(std::stoul(text));
         return true;
+    }
+
+    bool ceiling_blocks() const { return ceiling_damaged_ || (ceiling_required_ && !ceiling_tenths_); }
+
+    void load_ceiling() {
+        StoredState stored;
+        const LoadStatus status = ceiling_store_->load(stored);
+        int tenths = 0;
+        if (status == LoadStatus::Loaded && parse_level_tenths(stored.document, tenths)) {
+            send_ceiling(tenths);
+        } else {
+            ceiling_damaged_ = status != LoadStatus::Fresh;
+        }
+    }
+
+    // To the simulated FPGA; kept here only when it answers that it holds it.
+    bool send_ceiling(int tenths) {
+        const bool idle = tx_.state() == TxState::DisarmedReady || tx_.state() == TxState::BootSafe ||
+                          tx_.state() == TxState::FaultLatched;
+        const CeilingReply reply =
+            ceiling_block_.set(encode_ceiling_request(simulated_ceiling_gain(tenths)), ++sequence_, idle, !tx_.on_air());
+        if (decode_ceiling_reply(reply).result != kFrameOk) {
+            return false;
+        }
+        ceiling_tenths_ = tenths;
+        return true;
+    }
+
+    // Lowering is taken as it comes; raising, or the first one, has to be said. Only while disarmed.
+    std::string set_ceiling(const std::string& text, bool raise) {
+        int tenths = 0;
+        if (!parse_level_tenths(text, tenths)) {
+            return "refused: ceiling DBM [raise], from -100.0 to 40.0";
+        }
+        if (tx_.state() != TxState::DisarmedReady) {
+            return "refused: state " + std::string(tx_state_name(tx_.state()));
+        }
+        const bool higher = !ceiling_tenths_ || tenths > *ceiling_tenths_;
+        if (higher && !raise) {
+            return "refused: raising the ceiling needs the word raise";
+        }
+        // Written twice, so that neither copy keeps an older and higher one.
+        bool saved = true;
+        if (ceiling_store_ != nullptr) {
+            const StoredState record{0, "", 0, level_text(tenths)};
+            saved = ceiling_store_->save(record) && ceiling_store_->save(record);
+        }
+        // A higher one that cannot be kept is not taken; a lower one is, and the failure is said.
+        if (!saved && higher) {
+            return "refused: the ceiling cannot be saved";
+        }
+        if (!send_ceiling(tenths)) {
+            return "refused: the FPGA did not take it";
+        }
+        ceiling_damaged_ = false;
+        return describe() + " ceiling=" + level_text(tenths) + " dBm" + (saved ? "" : " (not saved)");
     }
 
     // Anything that is already wrong: the periodic fan test waits.
@@ -357,6 +434,12 @@ private:
     std::string applied_;
     ConfigCoordinator config_;
     std::unique_ptr<StateStore> store_;
+    std::unique_ptr<StateStore> ceiling_store_;
+    SimulatedCeilingBlock ceiling_block_;
+    std::optional<int> ceiling_tenths_;
+    std::uint32_t sequence_ = 0;
+    bool ceiling_required_ = false;
+    bool ceiling_damaged_ = false;
     std::string kept_fault_;
     std::uint32_t kept_revision_ = 0;
     bool save_failed_ = false;

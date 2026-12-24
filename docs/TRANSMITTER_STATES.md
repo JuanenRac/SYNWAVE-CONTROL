@@ -22,6 +22,10 @@ A condition counts only while its latest reading is true and not older than its 
 
 `synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]` starts disarmed. Its console takes `arm`, `activate`, `stop`, `mute`, `recover`, `break NAME`, `restore NAME`, `state` and `quit`. The socket takes the mute and `{"v":1,"type":"state.get"}`. Only when the program is started with `--socket-arm` (off by default) does it also take `{"v":1,"action":"arm"}`, answered with `arm_id` and `expires_in_ms`, and `{"v":1,"action":"activate","arm_id":N}`: that is how the simulated unit is put on air through SYNWAVE-SERVER. Nothing is sent again by either side, and a mute cancels the arming.
 
+## Ceiling of the output level
+
+The console takes `ceiling DBM` to lower it and `ceiling DBM raise` to raise it or to set the first one, only in `DISARMED_READY`. It is kept in the state directory, apart from the configuration, and sent to a stand-in of the block of the FPGA (`level_ceiling.hpp`: messages `0x003A` and `0x003B`, a proposal); the state line carries `level_ceiling_dbm`. A damaged record blocks arming; with `--require-ceiling` (off by default) so does having none. The conversion to the digital gain uses an invented calibration. It protects against a fault of the program, not against a host that has been taken over, and it does not limit the power on air. The order does not yet travel over the socket, so the ceiling of SYNWAVE-SERVER is not sent here.
+
 ## Deadline, restart and configuration
 
 `decision_loop.hpp` is one turn of the decision: the mute first, then the state machine. A turn later than its deadline (the simulated supervisor uses `fast_age_ms`) counts as a lost heartbeat.

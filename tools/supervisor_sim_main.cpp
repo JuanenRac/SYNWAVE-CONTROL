@@ -4,7 +4,7 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
-// [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
+// [--require-ceiling] (no arming without a stored level ceiling; off by default) [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
 // Console orders on standard input; the socket, when given, takes the mute and state.get, and "arm" and "activate" only
 // with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
@@ -23,6 +23,7 @@ using namespace synwave::control;
 int main(int argc, char** argv) {
     TxLimits limits;
     bool socket_arm = false;
+    bool require_ceiling = false;
     ServiceLimits services;
     bool options_ok = true;
     // The options are taken out; what is left are the positional arguments.
@@ -31,6 +32,8 @@ int main(int argc, char** argv) {
         const std::string word = argv[i];
         if (word == "--socket-arm") {
             socket_arm = true;
+        } else if (word == "--require-ceiling") {
+            require_ceiling = true;
         } else if (word == "--fan-limits") {
             options_ok = options_ok && i + 1 < argc && load_fan_limits(argv[++i], services.fans);
         } else if (word == "--shed-limits") {
@@ -41,7 +44,7 @@ int main(int argc, char** argv) {
     }
     argc = kept;
     if (!options_ok || argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--fan-limits FILE] [--shed-limits FILE] (every file given has to be readable)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--require-ceiling] [--fan-limits FILE] [--shed-limits FILE] (every file given has to be readable)\n", argv[0]);
         return 2;
     }
     Config config;
@@ -53,6 +56,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     SimulatedSupervisor supervisor(limits, {}, argc == 4 ? argv[3] : "", services);
+    if (require_ceiling) {
+        supervisor.require_ceiling();
+    }
     const MuteOrder mute = [&] { return supervisor.mute(); };
     const StateQuery state = [&] { return supervisor.state_line(); };
     AirOrders air;
