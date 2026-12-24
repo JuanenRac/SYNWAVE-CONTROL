@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Decision turn with a deadline (`decision_loop.hpp`): the order to mute is taken before the state machine; a turn that comes late, or a clock that goes back, counts as a lost heartbeat (armed or on air it latches, while arming it cancels). Simulation only.
+- What survives a restart (`state_store.hpp`): the first latched fault and the last good configuration, in two copies with a counter and a CRC-32C. A record that cannot be read comes back latched; no restart arms or transmits. Simulation only.
+- One configuration for every part or none (`config_coordinator.hpp`): prepare in all, commit and read back; a failed commit puts the previous one back, and latches when it cannot. Simulation only.
+- The simulated supervisor takes a state directory and a `config` order, and `state.get` also gives the three simulated readings of a mute, the configuration revision and whether the state was saved.
 - README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
 
 ### Added

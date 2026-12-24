@@ -5,15 +5,20 @@
 // =============================================================================
 // The simulated supervisor behind the program: a Transmitter whose conditions come from a simulated bench, all healthy
 // unless a bench command breaks one. It starts disarmed; the RF is only given by "arm" followed by "activate", typed at
-// its console. The socket can read the state and mute, nothing else. SIMULATED: no pin and no device is touched.
+// its console. The socket can read the state and mute, nothing else. With a state directory the latched fault and the
+// last configuration outlive a restart; arming and transmission never do. SIMULATED: no pin and no device is touched.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <sstream>
 #include <string>
 
+#include "synwave/config_coordinator.hpp"
+#include "synwave/decision_loop.hpp"
+#include "synwave/state_store.hpp"
 #include "synwave/supervisor_protocol.hpp"
 #include "synwave/transmitter_state.hpp"
 
@@ -21,8 +26,22 @@ namespace synwave::control {
 
 class SimulatedSupervisor {
 public:
-    explicit SimulatedSupervisor(const TxLimits& limits, const TxProfile& profile = {}) : tx_(limits, profile) {
+    // `state_dir` has to exist; empty: nothing is kept.
+    explicit SimulatedSupervisor(const TxLimits& limits, const TxProfile& profile = {}, const std::string& state_dir = {})
+        : tx_(limits, profile), loop_(tx_, limits.fast_age_ms), config_(tx_, {simulated_part()}) {
         healthy_.fill(true);
+        if (!state_dir.empty()) {
+            store_ = std::make_unique<StateStore>(state_dir);
+            StoredState stored;
+            const LoadStatus status = store_->load(stored);
+            if (status == LoadStatus::Loaded) {
+                config_.restore(stored);
+                applied_ = stored.document;
+                kept_fault_ = stored.fault;
+                kept_revision_ = stored.revision;
+            }
+            restore_after_restart(tx_, status, stored);
+        }
     }
 
     const Transmitter& transmitter() const { return tx_; }
@@ -36,10 +55,11 @@ public:
             tx_.discovery_done();
             tx_.self_test_done(true);
         }
-        tx_.step(now_);
+        loop_.turn(now_);
         if (tx_.state() == TxState::ArmPending) {
             arm_id_ = tx_.arm_tested(healthy_[static_cast<std::size_t>(Condition::InterlockOk)], now_);
         }
+        keep();
     }
 
     // One console line; the answer says what happened.
@@ -80,22 +100,33 @@ public:
             }
             return "refused: unknown condition";
         }
+        if (word == "config") {
+            const ConfigResult result = config_.apply(target);
+            keep();
+            return result == ConfigResult::Applied ? describe() : "refused: state " + std::string(tx_state_name(tx_.state()));
+        }
         if (word == "state") {
             return describe();
         }
-        return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, state, quit";
+        return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, quit";
     }
 
     // The mute of the socket. The simulated RF follows the state, so it is confirmed when the state holds no RF.
     MuteResult mute() {
-        tx_.mute();
+        loop_.request_mute();
+        loop_.turn(now_);
+        keep();
         return tx_.on_air() ? MuteResult::NotMuted : MuteResult::Confirmed;
     }
 
+    // The three readings of a mute are simulated from the state: the permission is there while the RF is asked for.
     std::string state_line() const {
+        const auto word = [](bool value) { return std::string(value ? "true" : "false"); };
         return "{\"v\":1,\"status\":\"completed\",\"state\":\"" + std::string(tx_state_name(tx_.state())) +
-               "\",\"rf_requested\":" + (tx_.rf_requested() ? "true" : "false") + ",\"fault\":\"" + tx_.fault() +
-               "\",\"simulated\":true}\n";
+               "\",\"rf_requested\":" + word(tx_.rf_requested()) + ",\"fault\":\"" + tx_.fault() +
+               "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
+               ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
+               ",\"state_saved\":" + word(!save_failed_) + ",\"simulated\":true}\n";
     }
 
     std::string describe() const {
@@ -107,6 +138,30 @@ public:
     }
 
 private:
+    // The one simulated part of a configuration: it holds what it was last given.
+    ConfigPart simulated_part() {
+        return {"simulated",
+                [](const std::string&) { return true; },
+                [this](const std::string& document) {
+                    applied_ = document;
+                    return true;
+                },
+                [] {},
+                [this] { return applied_; }};
+    }
+
+    // Saves when the latched fault or the configuration changed; a failed save is shown and tried again.
+    void keep() {
+        if (store_ == nullptr || (!save_failed_ && kept_fault_ == tx_.fault() && kept_revision_ == config_.revision())) {
+            return;
+        }
+        save_failed_ = !store_->save({0, tx_.fault(), config_.revision(), config_.active()});
+        if (!save_failed_) {
+            kept_fault_ = tx_.fault();
+            kept_revision_ = config_.revision();
+        }
+    }
+
     void read_bench() {
         for (std::size_t i = 0; i < kConditionCount; ++i) {
             tx_.set(static_cast<Condition>(i), healthy_[i], now_);
@@ -123,6 +178,13 @@ private:
     }
 
     Transmitter tx_;
+    DecisionLoop loop_;
+    std::string applied_;
+    ConfigCoordinator config_;
+    std::unique_ptr<StateStore> store_;
+    std::string kept_fault_;
+    std::uint32_t kept_revision_ = 0;
+    bool save_failed_ = false;
     std::array<bool, kConditionCount> healthy_{};
     std::uint64_t now_ = 0;
     std::uint32_t arm_id_ = 0;
