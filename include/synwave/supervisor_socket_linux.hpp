@@ -79,7 +79,7 @@ public:
     bool listening() const { return fd_ >= 0; }
 
     // Waits up to `wait_ms` for a connection and answers it. True when a connection was handled.
-    bool serve_once(int wait_ms, const MuteOrder& mute, const StateQuery& state = {}) {
+    bool serve_once(int wait_ms, const MuteOrder& mute, const StateQuery& state = {}, const AirOrders& air = {}) {
         if (fd_ < 0) {
             return false;
         }
@@ -91,7 +91,7 @@ public:
         if (client < 0) {
             return false;
         }
-        const std::string answer = answer_supervisor_line(read_line(client), mute, state);
+        const std::string answer = answer_supervisor_line(read_line(client), mute, state, air);
         // A client that left does not undo the mute.
         static_cast<void>(send(client, answer.data(), answer.size(), MSG_NOSIGNAL | MSG_DONTWAIT));
         ::close(client);

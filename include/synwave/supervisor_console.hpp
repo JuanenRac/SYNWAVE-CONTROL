@@ -5,7 +5,7 @@
 // =============================================================================
 // The simulated supervisor behind the program: a Transmitter whose conditions come from a simulated bench, all healthy
 // unless a bench command breaks one. It starts disarmed; the RF is only given by "arm" followed by "activate", typed at
-// its console. The socket can read the state and mute, nothing else. With a state directory the latched fault and the
+// its console. The socket can read the state and mute; it takes "arm" and "activate" only when the program is started for it. With a state directory the latched fault and the
 // last configuration outlive a restart; arming and transmission never do. SIMULATED: no pin and no device is touched.
 #pragma once
 
@@ -28,7 +28,10 @@ class SimulatedSupervisor {
 public:
     // `state_dir` has to exist; empty: nothing is kept.
     explicit SimulatedSupervisor(const TxLimits& limits, const TxProfile& profile = {}, const std::string& state_dir = {})
-        : tx_(limits, profile), loop_(tx_, limits.fast_age_ms), config_(tx_, {simulated_part()}) {
+        : tx_(limits, profile),
+          loop_(tx_, limits.fast_age_ms),
+          config_(tx_, {simulated_part()}),
+          arm_validity_ms_(limits.arm_validity_ms) {
         healthy_.fill(true);
         if (!state_dir.empty()) {
             store_ = std::make_unique<StateStore>(state_dir);
@@ -119,6 +122,30 @@ public:
         return tx_.on_air() ? MuteResult::NotMuted : MuteResult::Confirmed;
     }
 
+    // The first order over the socket: the same as "arm" at the console. A refusal names the state and what is missing.
+    std::string arm_order() {
+        read_bench();
+        if (!tx_.request_arm(now_)) {
+            return detail::supervisor_answer("rejected", why_not());
+        }
+        step(now_);
+        if (tx_.state() != TxState::ArmedMuted) {
+            return detail::supervisor_answer("rejected", why_not());
+        }
+        return "{\"v\":1,\"status\":\"completed\",\"reason\":\"armed\",\"arm_id\":" + std::to_string(arm_id_) +
+               ",\"expires_in_ms\":" + std::to_string(arm_validity_ms_) + "}\n";
+    }
+
+    // The second order, only with the number of the arming that is in force.
+    std::string activate_order(std::uint32_t arm_id) {
+        read_bench();
+        if (!tx_.activate(arm_id, now_)) {
+            return detail::supervisor_answer("rejected", why_not());
+        }
+        keep();
+        return detail::supervisor_answer("completed", "on air");
+    }
+
     // The three readings of a mute are simulated from the state: the permission is there while the RF is asked for.
     std::string state_line() const {
         const auto word = [](bool value) { return std::string(value ? "true" : "false"); };
@@ -126,7 +153,7 @@ public:
                "\",\"rf_requested\":" + word(tx_.rf_requested()) + ",\"fault\":\"" + tx_.fault() +
                "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
                ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
-               ",\"state_saved\":" + word(!save_failed_) + ",\"simulated\":true}\n";
+               ",\"state_saved\":" + word(!save_failed_) + ",\"blockers\":\"" + blocker_names() + "\",\"simulated\":true}\n";
     }
 
     std::string describe() const {
@@ -170,8 +197,15 @@ private:
 
     std::string why_not() const {
         std::string text = "state " + std::string(tx_state_name(tx_.state()));
+        const std::string missing = blocker_names();
+        return missing.empty() ? text : text + " " + missing;
+    }
+
+    // The conditions that are not met, separated by a blank.
+    std::string blocker_names() const {
+        std::string text;
         for (const Condition condition : tx_.blockers(now_)) {
-            text += " ";
+            text += text.empty() ? "" : " ";
             text += condition_name(condition);
         }
         return text;
@@ -188,6 +222,7 @@ private:
     std::array<bool, kConditionCount> healthy_{};
     std::uint64_t now_ = 0;
     std::uint32_t arm_id_ = 0;
+    std::uint32_t arm_validity_ms_ = 0;
 };
 
 }  // namespace synwave::control

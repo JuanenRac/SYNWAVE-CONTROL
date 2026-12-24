@@ -249,6 +249,43 @@ bool the_simulated_supervisor_starts_disarmed_and_the_socket_only_reads_and_mute
     return true;
 }
 
+bool the_socket_takes_the_two_orders_only_when_asked_to_and_a_mute_undoes_them() {
+    SimulatedSupervisor sim(limits());
+    sim.step(0);
+    const MuteOrder mute = [&] { return sim.mute(); };
+    const StateQuery state = [&] { return sim.state_line(); };
+    AirOrders air;
+    air.arm = [&] { return sim.arm_order(); };
+    air.activate = [&](std::uint32_t id) { return sim.activate_order(id); };
+    const std::string arm = "{\"v\":1,\"action\":\"arm\"}";
+    const std::string activate = "{\"v\":1,\"action\":\"activate\",\"arm_id\":1}";
+    CHECK(answer_supervisor_line(arm, mute, state).find("rejected") != std::string::npos);
+    CHECK(sim.transmitter().state() == TxState::DisarmedReady);
+    CHECK(answer_supervisor_line(activate, mute, state, air).find("rejected") != std::string::npos);
+    const std::string armed = answer_supervisor_line(arm, mute, state, air);
+    CHECK(armed.find("\"arm_id\":1,\"expires_in_ms\":45000") != std::string::npos);
+    CHECK(sim.transmitter().state() == TxState::ArmedMuted);
+    for (const char* bad : {"{\"v\":1,\"action\":\"activate\"}", "{\"v\":1,\"action\":\"activate\",\"arm_id\":\"1\"}",
+                            "{\"v\":1,\"action\":\"activate\",\"arm_id\":0}",
+                            "{\"v\":1,\"action\":\"activate\",\"arm_id\":1,\"arm_id\":1}",
+                            "{\"v\":1,\"action\":\"activate\",\"arm_id\":4294967297}",
+                            "{\"v\":1,\"action\":\"activate\",\"arm_id\":2}"}) {
+        CHECK(answer_supervisor_line(bad, mute, state, air).find("rejected") != std::string::npos);
+        CHECK(!sim.transmitter().on_air());
+    }
+    CHECK(answer_supervisor_line(activate, mute, state, air).find("completed") != std::string::npos);
+    CHECK(sim.transmitter().on_air());
+    CHECK(answer_supervisor_line("{\"v\":1,\"action\":\"mute\"}", mute, state, air).find("completed") != std::string::npos);
+    CHECK(sim.transmitter().state() == TxState::DisarmedReady);
+    // The number of an arming is used once: after a mute nothing gives the RF back.
+    CHECK(answer_supervisor_line(activate, mute, state, air).find("rejected") != std::string::npos);
+    sim.command("break INTERLOCK_OK");
+    CHECK(answer_supervisor_line(arm, mute, state, air).find("INTERLOCK_OK") != std::string::npos);
+    CHECK(sim.state_line().find("\"blockers\":\"INTERLOCK_OK\"") != std::string::npos);
+    CHECK(sim.state_line().size() < kSupervisorLineMax);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -264,6 +301,7 @@ int main() {
         {"restart keeps the fault", a_restart_keeps_the_latched_fault},
         {"configuration transaction", configuration_is_one_transaction_with_a_read_back},
         {"simulated supervisor", the_simulated_supervisor_starts_disarmed_and_the_socket_only_reads_and_mutes},
+        {"orders over the socket", the_socket_takes_the_two_orders_only_when_asked_to_and_a_mute_undoes_them},
     });
     return failures == 0 ? 0 : 1;
 }
