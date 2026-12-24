@@ -75,9 +75,9 @@ public:
 
     const Transmitter& transmitter() const { return tx_; }
 
-    // Nothing may be armed while no ceiling of the output level is stored. Off unless asked for: a damaged record
+    // Nothing may be armed while no ceiling of the output level is stored. On unless switched off; a damaged record
     // blocks arming in any case.
-    void require_ceiling() { ceiling_required_ = true; }
+    void require_ceiling(bool required) { ceiling_required_ = required; }
 
     // Writes what is pending of the fan hours; for a clean end of the program.
     void flush() { keep_fans(true); }
@@ -454,7 +454,7 @@ private:
     SimulatedCeilingBlock ceiling_block_;
     std::optional<int> ceiling_tenths_;
     std::uint32_t sequence_ = 0;
-    bool ceiling_required_ = false;
+    bool ceiling_required_ = true;
     bool ceiling_damaged_ = false;
     std::string kept_fault_;
     std::uint32_t kept_revision_ = 0;

@@ -226,6 +226,7 @@ bool configuration_is_one_transaction_with_a_read_back() {
 
 bool the_simulated_supervisor_starts_disarmed_and_the_socket_only_reads_and_mutes() {
     SimulatedSupervisor sim(limits());
+    sim.require_ceiling(false);
     sim.step(0);
     CHECK(sim.transmitter().state() == TxState::DisarmedReady);
     const MuteOrder mute = [&] { return sim.mute(); };
@@ -251,6 +252,7 @@ bool the_simulated_supervisor_starts_disarmed_and_the_socket_only_reads_and_mute
 
 bool the_socket_takes_the_two_orders_only_when_asked_to_and_a_mute_undoes_them() {
     SimulatedSupervisor sim(limits());
+    sim.require_ceiling(false);
     sim.step(0);
     const MuteOrder mute = [&] { return sim.mute(); };
     const StateQuery state = [&] { return sim.state_line(); };

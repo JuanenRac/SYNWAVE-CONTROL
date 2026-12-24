@@ -92,6 +92,7 @@ bool a_missing_reading_a_failed_write_or_no_file_switch_nothing() {
 
 bool the_simulated_supervisor_sheds_and_the_rf_is_not_touched() {
     SimulatedSupervisor supervisor(tx_limits(), {}, "", {{}, shed_limits()});
+    supervisor.require_ceiling(false);
     supervisor.step(0);
     CHECK(supervisor.command("usb on").find("refused") == std::string::npos);
     CHECK(supervisor.command("arm").find("ARMED_MUTED") != std::string::npos);
