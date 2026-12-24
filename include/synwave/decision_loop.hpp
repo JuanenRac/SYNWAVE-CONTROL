@@ -11,10 +11,24 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 
+#include "synwave/control_config.hpp"
 #include "synwave/transmitter_state.hpp"
 
 namespace synwave::control {
+
+// The supervisor socket is served on the thread of the turns, and a client may hold it for its whole timeout. With a
+// socket configured that timeout has to be shorter than the age the fast readings may reach, the deadline of a turn.
+inline bool socket_timeout_allowed(const Config& config, const TxLimits& limits, std::string& error) {
+    if (config.supervisor_socket.empty() ||
+        (config.supervisor_socket_timeout_ms >= 0 &&
+         static_cast<std::uint32_t>(config.supervisor_socket_timeout_ms) < limits.fast_age_ms)) {
+        return true;
+    }
+    error = "supervisor_socket_timeout_ms must be lower than fast_age_ms";
+    return false;
+}
 
 class DecisionLoop {
 public:
