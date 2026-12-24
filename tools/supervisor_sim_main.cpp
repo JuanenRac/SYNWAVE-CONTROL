@@ -3,9 +3,9 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]]
-// Console orders on standard input; the socket, when given, takes the mute and state.get. It ends with "quit" or at the
-// end of the input.
+// SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
+// Console orders on standard input; the socket, when given, takes the mute and state.get, and "arm" and "activate" only
+// with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
 #include <unistd.h>
 
@@ -21,8 +21,12 @@ using namespace synwave::control;
 
 int main(int argc, char** argv) {
     TxLimits limits;
+    const bool socket_arm = argc > 1 && std::string(argv[argc - 1]) == "--socket-arm";
+    if (socket_arm) {
+        --argc;
+    }
     if (argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] (a readable limits file is required)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] (a readable limits file is required)\n", argv[0]);
         return 2;
     }
     Config config;
@@ -36,6 +40,11 @@ int main(int argc, char** argv) {
     SimulatedSupervisor supervisor(limits, {}, argc == 4 ? argv[3] : "");
     const MuteOrder mute = [&] { return supervisor.mute(); };
     const StateQuery state = [&] { return supervisor.state_line(); };
+    AirOrders air;
+    if (socket_arm) {
+        air.arm = [&] { return supervisor.arm_order(); };
+        air.activate = [&](std::uint32_t arm_id) { return supervisor.activate_order(arm_id); };
+    }
     const auto start = std::chrono::steady_clock::now();
     const auto now_ms = [&] {
         return static_cast<std::uint64_t>(
@@ -46,7 +55,7 @@ int main(int argc, char** argv) {
     std::string pending;
     for (;;) {
         supervisor.step(now_ms());
-        socket.serve_once(0, mute, state);
+        socket.serve_once(0, mute, state, air);
         pollfd input{STDIN_FILENO, POLLIN, 0};
         if (poll(&input, 1, period_ms) <= 0) {
             continue;

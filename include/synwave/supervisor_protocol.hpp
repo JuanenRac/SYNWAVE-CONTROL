@@ -4,11 +4,15 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // The messages of the supervisor socket: one line of JSON in each direction, 512 bytes at most with its line feed. The
-// request is {"v":1,"action":"mute"} and the answer {"v":1,"status":"...","reason":"..."}. The only order is the mute.
-// {"v":1,"type":"state.get"} reads the state, when the program serves it; it orders nothing.
+// request is {"v":1,"action":"mute"} and the answer {"v":1,"status":"...","reason":"..."}. The mute takes the RF off and
+// is always taken. {"v":1,"type":"state.get"} reads the state, when the program serves it; it orders nothing.
+// A program may also take the two orders it needs to be on air, off unless it is started to do so (SIMULATION only):
+// {"v":1,"action":"arm"}, answered with "arm_id" and "expires_in_ms", and {"v":1,"action":"activate","arm_id":N} with
+// that number. Each is one order on one connection: nothing is kept, repeated or sent again.
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -22,6 +26,11 @@ inline constexpr std::size_t kSupervisorLineMax = 512;
 using MuteOrder = std::function<MuteResult()>;
 // The whole state line, with its line feed.
 using StateQuery = std::function<std::string()>;
+// The orders towards the air. Both return the whole answer line, with its line feed; an empty one is not taken.
+struct AirOrders {
+    std::function<std::string()> arm;
+    std::function<std::string(std::uint32_t)> activate;
+};
 
 namespace detail {
 
@@ -109,20 +118,72 @@ inline bool is_request(std::string_view text, std::string_view name, std::string
     return at == text.size() && versions == 1 && actions == 1;
 }
 
+// True only for {"v":1,"action":"activate","arm_id":N}, each exactly once and N from 1 to 4294967295.
+inline bool is_activate(std::string_view text, std::uint32_t& arm_id) {
+    std::size_t at = 0;
+    int versions = 0;
+    int actions = 0;
+    int ids = 0;
+    if (!take(text, at, '{')) {
+        return false;
+    }
+    do {
+        std::string_view key;
+        std::string_view value;
+        bool quoted = false;
+        if (!take_string(text, at, key) || !take(text, at, ':') || !take_scalar(text, at, value, quoted)) {
+            return false;
+        }
+        if (key == "v" && !quoted && value == "1") {
+            ++versions;
+        } else if (key == "action" && quoted && value == "activate") {
+            ++actions;
+        } else if (key == "arm_id" && !quoted && !value.empty() && value.size() <= 10) {
+            std::uint64_t number = 0;
+            for (const char digit : value) {
+                if (digit < '0' || digit > '9') {
+                    return false;
+                }
+                number = number * 10 + static_cast<std::uint64_t>(digit - '0');
+            }
+            if (number == 0 || number > 0xFFFFFFFFULL) {
+                return false;
+            }
+            arm_id = static_cast<std::uint32_t>(number);
+            ++ids;
+        } else {
+            return false;
+        }
+    } while (take(text, at, ','));
+    if (!take(text, at, '}')) {
+        return false;
+    }
+    skip_blanks(text, at);
+    return at == text.size() && versions == 1 && actions == 1 && ids == 1;
+}
+
 inline std::string supervisor_answer(std::string_view status, std::string_view reason) {
     return "{\"v\":1,\"status\":\"" + std::string(status) + "\",\"reason\":\"" + std::string(reason) + "\"}\n";
 }
 
 }  // namespace detail
 
-// The answer line to one request line (without its line feed). `mute` is called only for a well formed mute request and
-// `state` only for a well formed state request.
-inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {}) {
+// The answer line to one request line (without its line feed). Each callback is called only for a well formed request of
+// its own; without `air` the program takes no order towards the air.
+inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {},
+                                          const AirOrders& air = {}) {
     if (state && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "state.get")) {
         return state();
     }
+    if (air.arm && line.size() < kSupervisorLineMax && detail::is_request(line, "action", "arm")) {
+        return air.arm();
+    }
+    std::uint32_t arm_id = 0;
+    if (air.activate && line.size() < kSupervisorLineMax && detail::is_activate(line, arm_id)) {
+        return air.activate(arm_id);
+    }
     if (line.size() >= kSupervisorLineMax || !detail::is_request(line, "action", "mute")) {
-        return detail::supervisor_answer("rejected", "only a version 1 mute request is accepted");
+        return detail::supervisor_answer("rejected", "not a version 1 request this program takes");
     }
     switch (mute()) {
         case MuteResult::Confirmed: return detail::supervisor_answer("completed", "RF reads muted");

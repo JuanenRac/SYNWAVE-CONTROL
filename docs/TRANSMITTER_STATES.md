@@ -20,7 +20,7 @@ A condition counts only while its latest reading is true and not older than its 
 
 ## The simulated supervisor (Linux)
 
-`synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH]` starts disarmed. Its console takes `arm`, `activate`, `stop`, `mute`, `recover`, `break NAME`, `restore NAME`, `state` and `quit`. The socket takes the mute and `{"v":1,"type":"state.get"}`; it cannot arm.
+`synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]` starts disarmed. Its console takes `arm`, `activate`, `stop`, `mute`, `recover`, `break NAME`, `restore NAME`, `state` and `quit`. The socket takes the mute and `{"v":1,"type":"state.get"}`. Only when the program is started with `--socket-arm` (off by default) does it also take `{"v":1,"action":"arm"}`, answered with `arm_id` and `expires_in_ms`, and `{"v":1,"action":"activate","arm_id":N}`: that is how the simulated unit is put on air through SYNWAVE-SERVER. Nothing is sent again by either side, and a mute cancels the arming.
 
 ## Deadline, restart and configuration
 
