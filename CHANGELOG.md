@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Simulated supervisor: a ceiling of the output level (console `ceiling DBM [raise]`, only while disarmed), kept across restarts in two copies, sent to a stand-in of the FPGA block with the proposed messages `0x003A` / `0x003B`, and shown as `level_ceiling_dbm` in the state line. A damaged record blocks arming; `--require-ceiling` (off by default) also blocks it with none. Shared lists with the permission `level_ceiling`.
+
 - Shared lists of SYNWAVE-CORE synced (`include/synwave/shared.hpp`): the permissions `arm` and `transmit` are added. The socket of the supervisor behaves as before.
 - The simulated supervisor does not start with a socket whose `supervisor_socket_timeout_ms` is not lower than `fast_age_ms`: a client may hold the thread of supervision for that long. Simulation only.
 - Fan hours and load shedding in the simulated supervisor (`fan_service.hpp`, `load_shed.hpp`, `docs/FANS_AND_LOADS.md`): the running hours of each fan are kept across restarts and are unknown, never zero, when the record cannot be read; a periodic test at full speed and the notice `FAN_CHANGE_DUE`; when power runs short the service USB and then the front LEDs are switched off and come back in reverse order (`PWR_LOAD_SHED`), never the reference outputs. Limits come from private files; without them no test runs and nothing is switched. Simulation only; the RF is not touched.
