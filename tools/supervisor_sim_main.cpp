@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     config.supervisor_socket = argc >= 3 ? argv[2] : "";
     SupervisorSocket socket;
     std::string error;
-    if (!socket.open(config, error)) {
+    if (!socket_timeout_allowed(config, limits, error) || !socket.open(config, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }

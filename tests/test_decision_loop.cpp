@@ -87,6 +87,22 @@ bool a_mute_left_from_outside_is_taken_by_the_next_turn() {
     return true;
 }
 
+bool a_socket_timeout_not_below_the_fast_age_is_refused() {
+    Config config;
+    std::string error;
+    TxLimits tight = limits();
+    tight.fast_age_ms = 100;
+    CHECK(socket_timeout_allowed(config, tight, error));  // no socket, nothing is held
+    config.supervisor_socket = "/run/synwave/supervisor.sock";
+    config.supervisor_socket_timeout_ms = 100;
+    CHECK(!socket_timeout_allowed(config, tight, error) && !error.empty());
+    config.supervisor_socket_timeout_ms = 99;
+    CHECK(socket_timeout_allowed(config, tight, error));
+    config.supervisor_socket_timeout_ms = 450;
+    CHECK(!socket_timeout_allowed(config, limits(), error));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -95,5 +111,6 @@ int main() {
         {"late turn on air", a_late_turn_cuts_and_latches},
         {"late turn while arming", a_late_turn_while_arming_only_cancels},
         {"mute mark", a_mute_left_from_outside_is_taken_by_the_next_turn},
+        {"socket timeout", a_socket_timeout_not_below_the_fast_age_is_refused},
     }) == 0 ? 0 : 1;
 }
