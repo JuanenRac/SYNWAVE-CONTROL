@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Simulated supervisor: its socket takes the ceiling of the output level (`{"v":1,"action":"ceiling","level_dbm":N}`), so that SYNWAVE-SERVER keeps the same one. Lowering is always taken; raising it, or setting the first one, needs `"raise":true` and the program started with `--socket-arm`. Only while disarmed; it gives no RF and arms nothing.
 - Simulated supervisor: a ceiling of the output level (console `ceiling DBM [raise]`, only while disarmed), kept across restarts in two copies, sent to a stand-in of the FPGA block with the proposed messages `0x003A` / `0x003B`, and shown as `level_ceiling_dbm` in the state line. A damaged record blocks arming; `--require-ceiling` (off by default) also blocks it with none. Shared lists with the permission `level_ceiling`.
 
 - Shared lists of SYNWAVE-CORE synced (`include/synwave/shared.hpp`): the permissions `arm` and `transmit` are added. The socket of the supervisor behaves as before.

@@ -258,6 +258,22 @@ public:
         return detail::supervisor_answer("completed", "on air");
     }
 
+    // The ceiling over the socket: the same rules as "ceiling" at the console. A program that does not take the orders
+    // of a person towards the air over its socket (`raise_taken` false) only lets it go down from there.
+    std::string ceiling_order(int tenths, bool raise, bool raise_taken) {
+        read_bench();
+        if (raise && !raise_taken) {
+            return detail::supervisor_answer("rejected", "raising the ceiling is not taken over this socket");
+        }
+        const std::string said = set_ceiling(level_text(tenths), raise);
+        const std::string refused = "refused: ";
+        if (said.rfind(refused, 0) == 0) {
+            return detail::supervisor_answer("rejected", said.substr(refused.size()));
+        }
+        return detail::supervisor_answer("completed", said.find("(not saved)") == std::string::npos ? "ceiling stored"
+                                                                                                    : "ceiling taken, not saved");
+    }
+
     // The three readings of a mute are simulated from the state: the permission is there while the RF is asked for.
     std::string state_line() const {
         const auto word = [](bool value) { return std::string(value ? "true" : "false"); };

@@ -9,6 +9,9 @@
 // A program may also take the two orders it needs to be on air, off unless it is started to do so (SIMULATION only):
 // {"v":1,"action":"arm"}, answered with "arm_id" and "expires_in_ms", and {"v":1,"action":"activate","arm_id":N} with
 // that number. Each is one order on one connection: nothing is kept, repeated or sent again.
+// A program that keeps a ceiling of the output level may take {"v":1,"action":"ceiling","level_dbm":N}, N from -100 to 40
+// with at most one decimal. To raise it, or to set the first one, the request also has to say "raise":true. It gives no
+// RF and arms nothing.
 #pragma once
 
 #include <cstddef>
@@ -17,6 +20,7 @@
 #include <string>
 #include <string_view>
 
+#include "synwave/level_ceiling.hpp"
 #include "synwave/supervisor.hpp"
 
 namespace synwave::control {
@@ -31,6 +35,9 @@ struct AirOrders {
     std::function<std::string()> arm;
     std::function<std::string(std::uint32_t)> activate;
 };
+
+// The ceiling of the output level, in tenths of dBm, and whether raising it was said. Returns the whole answer line.
+using CeilingOrder = std::function<std::string(int, bool)>;
 
 namespace detail {
 
@@ -162,6 +169,44 @@ inline bool is_activate(std::string_view text, std::uint32_t& arm_id) {
     return at == text.size() && versions == 1 && actions == 1 && ids == 1;
 }
 
+// True only for {"v":1,"action":"ceiling","level_dbm":N} with an optional "raise":true or false, each at most once.
+inline bool is_ceiling(std::string_view text, int& tenths, bool& raise) {
+    std::size_t at = 0;
+    int versions = 0;
+    int actions = 0;
+    int levels = 0;
+    int raises = 0;
+    raise = false;
+    if (!take(text, at, '{')) {
+        return false;
+    }
+    do {
+        std::string_view key;
+        std::string_view value;
+        bool quoted = false;
+        if (!take_string(text, at, key) || !take(text, at, ':') || !take_scalar(text, at, value, quoted)) {
+            return false;
+        }
+        if (key == "v" && !quoted && value == "1") {
+            ++versions;
+        } else if (key == "action" && quoted && value == "ceiling") {
+            ++actions;
+        } else if (key == "level_dbm" && !quoted && parse_level_tenths(std::string(value), tenths)) {
+            ++levels;
+        } else if (key == "raise" && !quoted && (value == "true" || value == "false")) {
+            raise = value == "true";
+            ++raises;
+        } else {
+            return false;
+        }
+    } while (take(text, at, ','));
+    if (!take(text, at, '}')) {
+        return false;
+    }
+    skip_blanks(text, at);
+    return at == text.size() && versions == 1 && actions == 1 && levels == 1 && raises <= 1;
+}
+
 inline std::string supervisor_answer(std::string_view status, std::string_view reason) {
     return "{\"v\":1,\"status\":\"" + std::string(status) + "\",\"reason\":\"" + std::string(reason) + "\"}\n";
 }
@@ -171,7 +216,7 @@ inline std::string supervisor_answer(std::string_view status, std::string_view r
 // The answer line to one request line (without its line feed). Each callback is called only for a well formed request of
 // its own; without `air` the program takes no order towards the air.
 inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {},
-                                          const AirOrders& air = {}) {
+                                          const AirOrders& air = {}, const CeilingOrder& ceiling = {}) {
     if (state && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "state.get")) {
         return state();
     }
@@ -181,6 +226,11 @@ inline std::string answer_supervisor_line(std::string_view line, const MuteOrder
     std::uint32_t arm_id = 0;
     if (air.activate && line.size() < kSupervisorLineMax && detail::is_activate(line, arm_id)) {
         return air.activate(arm_id);
+    }
+    int tenths = 0;
+    bool raise = false;
+    if (ceiling && line.size() < kSupervisorLineMax && detail::is_ceiling(line, tenths, raise)) {
+        return ceiling(tenths, raise);
     }
     if (line.size() >= kSupervisorLineMax || !detail::is_request(line, "action", "mute")) {
         return detail::supervisor_answer("rejected", "not a version 1 request this program takes");
