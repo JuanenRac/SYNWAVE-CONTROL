@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20 |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 17 (`ctest`) |
+| Tests | 20 (`ctest`) |
 
 ## 📡 De quoi il s'agit
 
