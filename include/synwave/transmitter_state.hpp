@@ -290,6 +290,15 @@ public:
         return true;
     }
 
+    // The commit failed and every part reads the previous configuration again.
+    bool config_rolled_back(std::uint32_t transaction) {
+        if (transaction != transaction_ || state_ != TxState::ConfigCommitting) {
+            return false;
+        }
+        enter(TxState::DisarmedReady, "configuration rolled back");
+        return true;
+    }
+
     // Applies what the passing of time and the latest readings ask for.
     void step(std::uint64_t now_ms) {
         switch (state_) {

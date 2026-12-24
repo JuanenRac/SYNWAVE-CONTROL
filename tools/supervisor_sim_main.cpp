@@ -3,7 +3,7 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH]
+// SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]]
 // Console orders on standard input; the socket, when given, takes the mute and state.get. It ends with "quit" or at the
 // end of the input.
 #include <poll.h>
@@ -21,19 +21,19 @@ using namespace synwave::control;
 
 int main(int argc, char** argv) {
     TxLimits limits;
-    if (argc < 2 || argc > 3 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH] (a readable limits file is required)\n", argv[0]);
+    if (argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] (a readable limits file is required)\n", argv[0]);
         return 2;
     }
     Config config;
-    config.supervisor_socket = argc == 3 ? argv[2] : "";
+    config.supervisor_socket = argc >= 3 ? argv[2] : "";
     SupervisorSocket socket;
     std::string error;
     if (!socket.open(config, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    SimulatedSupervisor supervisor(limits);
+    SimulatedSupervisor supervisor(limits, {}, argc == 4 ? argv[3] : "");
     const MuteOrder mute = [&] { return supervisor.mute(); };
     const StateQuery state = [&] { return supervisor.state_line(); };
     const auto start = std::chrono::steady_clock::now();

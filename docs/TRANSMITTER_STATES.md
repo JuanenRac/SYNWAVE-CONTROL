@@ -22,6 +22,16 @@ A condition counts only while its latest reading is true and not older than its 
 
 `synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH]` starts disarmed. Its console takes `arm`, `activate`, `stop`, `mute`, `recover`, `break NAME`, `restore NAME`, `state` and `quit`. The socket takes the mute and `{"v":1,"type":"state.get"}`; it cannot arm.
 
+## Deadline, restart and configuration
+
+`decision_loop.hpp` is one turn of the decision: the mute first, then the state machine. A turn later than its deadline (the simulated supervisor uses `fast_age_ms`) counts as a lost heartbeat.
+
+`state_store.hpp` keeps the first latched fault and the last good configuration in two copies; the older one is written, synced and read back. At start a kept fault, or a record that cannot be read, leaves `FAULT_LATCHED`. Arming and transmission are never restored.
+
+`config_coordinator.hpp` applies one configuration to every part from `DISARMED_READY`: all prepare, all commit and are read back, or the previous one stays.
+
+With `synwave-supervisor-sim LIMITS_FILE SOCKET_PATH STATE_DIR` all three run in simulation.
+
 ## Relation with the stage supervisor
 
 `supervisor.hpp` sequences the power stages of the amplifier and reports the same states. It uses `DISARMED_READY`, `ARMED_MUTED`, `TX_ACTIVE` and `FAULT_LATCHED`; start up and configuration are not its job, and it checks the conditions of `ARM_PENDING` and of a recovery inside the call, so `ARM_PENDING` and `RECOVERY_CHECK` are never seen. Switching the stages on and off is not a transmitter state: `pa_stages()` reads `Off`, `Starting`, `Up` or `ShuttingDown`. The two pieces of logic are not connected to each other yet.
