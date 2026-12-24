@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages): the number of automated tests is the one the CI of main runs.
+
 ## [0.0.4] - FPGA link on the host and a fuller simulated supervisor
 
 - Simulated supervisor: by default nothing is armed while no ceiling of the output level is stored; `--no-require-ceiling` switches that off. Simulation only.
