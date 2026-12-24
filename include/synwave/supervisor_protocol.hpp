@@ -12,6 +12,9 @@
 // A program that keeps a ceiling of the output level may take {"v":1,"action":"ceiling","level_dbm":N}, N from -100 to 40
 // with at most one decimal. To raise it, or to set the first one, the request also has to say "raise":true. It gives no
 // RF and arms nothing.
+// Continuity (docs/CONTINUITY.md): {"v":1,"type":"continuity.get"} reads what is offered, and {"v":1,"action":"peer",
+// "on_air":B,"failed":B,"muted":B,"local_only":B,"config_revision":N} passes on what the other unit says of itself.
+// Neither orders anything.
 #pragma once
 
 #include <cstddef>
@@ -20,6 +23,7 @@
 #include <string>
 #include <string_view>
 
+#include "synwave/continuity.hpp"
 #include "synwave/level_ceiling.hpp"
 #include "synwave/supervisor.hpp"
 
@@ -38,6 +42,12 @@ struct AirOrders {
 
 // The ceiling of the output level, in tenths of dBm, and whether raising it was said. Returns the whole answer line.
 using CeilingOrder = std::function<std::string(int, bool)>;
+
+// What a program that serves continuity gives the socket: the state line and where a report of the other unit goes.
+struct ContinuityOrders {
+    std::function<std::string()> get;
+    std::function<std::string(const PeerReport&)> peer;
+};
 
 namespace detail {
 
@@ -207,6 +217,62 @@ inline bool is_ceiling(std::string_view text, int& tenths, bool& raise) {
     return at == text.size() && versions == 1 && actions == 1 && levels == 1 && raises <= 1;
 }
 
+// True only for the peer report with every member exactly once.
+inline bool is_peer(std::string_view text, PeerReport& report) {
+    std::size_t at = 0;
+    unsigned seen = 0;
+    PeerReport found;
+    if (!take(text, at, '{')) {
+        return false;
+    }
+    do {
+        std::string_view key;
+        std::string_view value;
+        bool quoted = false;
+        if (!take_string(text, at, key) || !take(text, at, ':') || !take_scalar(text, at, value, quoted)) {
+            return false;
+        }
+        const bool boolean = !quoted && (value == "true" || value == "false");
+        unsigned bit = 0;
+        if (key == "v" && !quoted && value == "1") {
+            bit = 1;
+        } else if (key == "action" && quoted && value == "peer") {
+            bit = 2;
+        } else if (key == "on_air" && boolean) {
+            bit = 4;
+            found.on_air = value == "true";
+        } else if (key == "failed" && boolean) {
+            bit = 8;
+            found.failed = value == "true";
+        } else if (key == "muted" && boolean) {
+            bit = 16;
+            found.muted_confirmed = value == "true";
+        } else if (key == "local_only" && boolean) {
+            bit = 32;
+            found.local_only = value == "true";
+        } else if (key == "config_revision" && !quoted && !value.empty() && value.size() <= 9 &&
+                   value.find_first_not_of("0123456789") == std::string_view::npos) {
+            bit = 64;
+            for (const char digit : value) {
+                found.config_revision = found.config_revision * 10 + static_cast<std::uint32_t>(digit - '0');
+            }
+        }
+        if (bit == 0 || (seen & bit) != 0) {
+            return false;
+        }
+        seen |= bit;
+    } while (take(text, at, ','));
+    if (!take(text, at, '}')) {
+        return false;
+    }
+    skip_blanks(text, at);
+    if (at != text.size() || seen != 127) {
+        return false;
+    }
+    report = found;
+    return true;
+}
+
 inline std::string supervisor_answer(std::string_view status, std::string_view reason) {
     return "{\"v\":1,\"status\":\"" + std::string(status) + "\",\"reason\":\"" + std::string(reason) + "\"}\n";
 }
@@ -216,7 +282,8 @@ inline std::string supervisor_answer(std::string_view status, std::string_view r
 // The answer line to one request line (without its line feed). Each callback is called only for a well formed request of
 // its own; without `air` the program takes no order towards the air.
 inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {},
-                                          const AirOrders& air = {}, const CeilingOrder& ceiling = {}) {
+                                          const AirOrders& air = {}, const CeilingOrder& ceiling = {},
+                                          const ContinuityOrders& continuity = {}) {
     if (state && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "state.get")) {
         return state();
     }
@@ -226,6 +293,13 @@ inline std::string answer_supervisor_line(std::string_view line, const MuteOrder
     std::uint32_t arm_id = 0;
     if (air.activate && line.size() < kSupervisorLineMax && detail::is_activate(line, arm_id)) {
         return air.activate(arm_id);
+    }
+    if (continuity.get && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "continuity.get")) {
+        return continuity.get();
+    }
+    PeerReport report;
+    if (continuity.peer && line.size() < kSupervisorLineMax && detail::is_peer(line, report)) {
+        return continuity.peer(report);
     }
     int tenths = 0;
     bool raise = false;

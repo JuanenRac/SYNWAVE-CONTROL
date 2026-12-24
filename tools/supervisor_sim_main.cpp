@@ -5,7 +5,8 @@
 // =============================================================================
 // SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
 // [--no-require-ceiling] (arms without a stored level ceiling; without it none arms) [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
-// Console orders on standard input; the socket, when given, takes the mute, state.get and a lower ceiling of the output
+// [--continuity FILE] (without it nothing is offered) [--boot-cause power|watchdog|software|update|unknown] (simulated;
+// only "power" can lead to an offer to resume). Console orders on standard input; the socket, when given, takes the mute, state.get and a lower ceiling of the output
 // level, and "arm", "activate" and a higher ceiling only with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
 #include <unistd.h>
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <string>
 
 #include "synwave/supervisor_console.hpp"
@@ -40,13 +42,17 @@ int main(int argc, char** argv) {
             options_ok = options_ok && i + 1 < argc && load_fan_limits(argv[++i], services.fans);
         } else if (word == "--shed-limits") {
             options_ok = options_ok && i + 1 < argc && load_shed_limits(argv[++i], services.shed);
+        } else if (word == "--continuity") {
+            options_ok = options_ok && i + 1 < argc && load_continuity_options(argv[++i], services.continuity);
+        } else if (word == "--boot-cause") {
+            options_ok = options_ok && i + 1 < argc && parse_boot_cause(argv[++i], services.boot_cause);
         } else {
             argv[kept++] = argv[i];
         }
     }
     argc = kept;
     if (!options_ok || argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] (every file given has to be readable)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] [--continuity FILE] [--boot-cause CAUSE] (every file given has to be readable)\n", argv[0]);
         return 2;
     }
     Config config;
@@ -67,6 +73,8 @@ int main(int argc, char** argv) {
         air.activate = [&](std::uint32_t arm_id) { return supervisor.activate_order(arm_id); };
     }
     const CeilingOrder ceiling = [&](int tenths, bool raise) { return supervisor.ceiling_order(tenths, raise, socket_arm); };
+    const ContinuityOrders continuity{[&] { return supervisor.continuity_line(); },
+                                      [&](const PeerReport& report) { return supervisor.peer_order(report); }};
     const auto start = std::chrono::steady_clock::now();
     const auto now_ms = [&] {
         return static_cast<std::uint64_t>(
@@ -76,8 +84,9 @@ int main(int argc, char** argv) {
     const int period_ms = static_cast<int>(limits.fast_age_ms / 4 > 0 ? limits.fast_age_ms / 4 : 1);
     std::string pending;
     for (;;) {
+        supervisor.set_wall_clock(static_cast<std::int64_t>(std::time(nullptr)));
         supervisor.step(now_ms());
-        socket.serve_once(0, mute, state, air, ceiling);
+        socket.serve_once(0, mute, state, air, ceiling, continuity);
         pollfd input{STDIN_FILENO, POLLIN, 0};
         if (poll(&input, 1, period_ms) <= 0) {
             continue;
