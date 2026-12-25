@@ -20,7 +20,11 @@ A condition counts only while its latest reading is true and not older than its 
 
 ## Temperature of the converter module
 
-Above 85 degrees the converter module is not usable (`dac_thermal.hpp`): the condition `DAC_READY` is lost, so armed or on air a fault latches and the RF goes. Without a reading it is not usable either. It comes back only at 80 degrees or below, and nothing is armed by that. Both figures are proposals, not measured. In the simulated supervisor the sensor is the console order `dac-temp CELSIUS` or `dac-temp unread`.
+Above 85 degrees the converter module is not usable (`dac_thermal.hpp`): the condition `DAC_READY` is lost, so armed or on air a fault latches and the RF goes. Without a reading it is not usable either. It comes back only at 80 degrees or below, and nothing is armed by that. Both figures are proposals, not measured.
+
+A unit may set them from a private file (`--dac-limits FILE` of the simulated supervisor; `tests/dac_thermal_example.cfg` shows the keys `dac_mute_above_c` and `dac_release_c`), only downwards: the cut is never above 85 and the release is 5 degrees or more under the cut. A file out of those bounds is refused whole, it is said, and the factory 85/80 stay. The protection itself has no switch.
+
+ In the simulated supervisor the sensor is the console order `dac-temp CELSIUS` or `dac-temp unread`.
 
 ## The simulated supervisor (Linux)
 
