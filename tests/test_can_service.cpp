@@ -279,7 +279,9 @@ bool the_supervisor_needs_the_summary_to_arm_and_latches_when_it_goes() {
         if (!link) {
             return std::nullopt;
         }
-        return answer_can_line(bus.service, line, true, bus.now);
+        std::string answer = answer_can_line(bus.service, line, true, bus.now);
+        answer.pop_back();  // as the socket client gives it, without its line feed
+        return answer;
     });
     supervisor.step(0);
     CHECK(supervisor.command("arm").find("PA_READY") != std::string::npos);

@@ -34,6 +34,12 @@ ReferenceLimits example_limits() {
     return limits;
 }
 
+ReferenceLimits strict_limits() {
+    ReferenceLimits limits = example_limits();
+    limits.require_first_reference = true;
+    return limits;
+}
+
 Config defaults() {
     Config config;
     std::string error;
@@ -184,7 +190,7 @@ struct Bench {
     TransmitterTwin twin{config};
     Supervisor supervisor{config, twin};
     ExampleProtection protection{twin, supervisor};
-    HoldoverAccount holdover{example_limits()};
+    HoldoverAccount holdover{strict_limits()};  // the strict option: no first reference, no arming
 
     Bench() { supervisor.attach_holdover(holdover); }
 
