@@ -9,6 +9,7 @@
 // last configuration outlive a restart; arming and transmission never do. SIMULATED: no pin and no device is touched.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include "synwave/dac_thermal.hpp"
 #include "synwave/decision_loop.hpp"
 #include "synwave/fan_service.hpp"
+#include "synwave/fpga_port.hpp"
+#include "synwave/holdover.hpp"
 #include "synwave/level_ceiling.hpp"
 #include "synwave/load_shed.hpp"
 #include "synwave/state_store.hpp"
@@ -42,7 +45,16 @@ struct ServiceLimits {
     BootCause boot_cause = BootCause::Unknown;
     BlackBoxLimits blackbox{};
     DacThermalLimits dac{};  // factory: cut above 85, release at 80
+    ReferenceLimits reference{};  // not loaded: no time without reference is counted and none is given
 };
+
+// The time without reference a unit adds on every start for what it may not have saved, the pause between two saves, the
+// time the screen stays without power and how often that is allowed in one run.
+inline constexpr std::int64_t kHoldoverStartPenaltyS = 600;
+inline constexpr std::uint64_t kHoldoverSaveEveryMs = 60'000;
+inline constexpr std::uint64_t kScreenOffMs = 2000;
+inline constexpr int kScreenCyclesMax = 3;
+inline constexpr std::uint64_t kBeatEveryMs = 15;
 
 class SimulatedSupervisor {
 public:
@@ -85,10 +97,19 @@ public:
             resume_->boot(services.boot_cause);
             blackbox_ = std::make_unique<BlackBox>(state_dir + "/blackbox", services.blackbox);
         }
+        load_holdover_account(state_dir, services.reference);
         seen_fault_ = tx_.fault();
     }
 
     const Transmitter& transmitter() const { return tx_; }
+
+    // With a link to the FPGA attached, arming and activating also need the FPGA to take them, the heartbeat goes to it
+    // and what it latches is latched here. `beat_ns` is the monotonic clock the link program compares the beats with;
+    // without it the time given to step() is used. The port has to outlive the supervisor.
+    void attach_fpga(FpgaPort& port, std::function<std::uint64_t()> beat_ns = {}) {
+        port_ = &port;
+        beat_ns_ = std::move(beat_ns);
+    }
 
     // Nothing may be armed while no ceiling of the output level is stored. On unless switched off; a damaged record
     // blocks arming in any case.
@@ -100,6 +121,7 @@ public:
         if (blackbox_ != nullptr) {
             blackbox_->flush();
         }
+        keep_holdover(true);
         if (resume_ != nullptr) {
             resume_->clean_shutdown();
         }
@@ -141,20 +163,29 @@ public:
         const std::uint64_t elapsed = stepped_ && now_ms > now_ ? now_ms - now_ : 0;
         stepped_ = true;
         now_ = now_ms;
+        read_fpga();
+        count_reference(elapsed);
         read_bench();
         if (tx_.state() == TxState::BootSafe) {
             tx_.begin_discovery();
             tx_.discovery_done();
             tx_.self_test_done(true);
         }
-        loop_.turn(now_);
+        const bool watched = loop_.turn(now_);
+        // The heartbeat is only given by a turn that came in time and looked at everything.
+        if (watched && port_ != nullptr && (!beaten_ || now_ - beat_at_ms_ >= kBeatEveryMs)) {
+            beaten_ = true;
+            beat_at_ms_ = now_;
+            port_->beat(beat_ns_ ? beat_ns_() : now_ * 1'000'000);
+        }
         if (resume_ != nullptr) {
             resume_offer();  // the settling time runs although nobody asks
             resume_->observe(tx_.on_air(), seconds());
         }
         if (tx_.state() == TxState::ArmPending) {
-            arm_id_ = tx_.arm_tested(healthy_[static_cast<std::size_t>(Condition::InterlockOk)], now_);
+            finish_arming();
         }
+        release_fpga();
         shed_.sample(switches_, now_, input_mv_, load_pct_, copying_);
         fans_.advance(elapsed, fan_rpm_, alarm_active());
         keep();
@@ -187,6 +218,10 @@ public:
         if (word == "activate") {
             if (!tx_.activate(arm_id_, now_)) {
                 return "refused: " + why_not();
+            }
+            const std::string refused = activate_fpga();
+            if (!refused.empty()) {
+                return "refused: " + refused;
             }
             note_on_air();
             return describe();
@@ -227,14 +262,32 @@ public:
         if (word == "stop") {
             cancel_resume();
             tx_.stop();
+            release_fpga();
             return describe();
         }
         if (word == "mute") {
             cancel_resume();
             tx_.mute();
+            release_fpga();
             return describe();
         }
+        if (word == "holdover-renew") {
+            const std::string refused = renew_holdover("console", "panel");
+            return refused.empty() ? describe() : "refused: " + refused;
+        }
+        if (word == "power-cycle") {
+            const std::string refused = power_cycle();
+            return refused.empty() ? describe() : "refused: " + refused;
+        }
         if (word == "recover") {
+            if (port_ != nullptr && fpga_ && fpga_->fault_bits != 0) {
+                const PortAnswer cleared = port_->clear_fault(fpga_->fault_bits);
+                if (!cleared.ok()) {
+                    return "refused: the FPGA keeps its fault (" + cleared.result + ")";
+                }
+                fpga_ = port_->read();
+                read_bench();
+            }
             return tx_.request_recovery(tx_.fault(), now_) ? describe() : "refused: no latched fault";
         }
         if (word == "break" || word == "restore") {
@@ -330,16 +383,85 @@ public:
         return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, "
                "dac-temp CELSIUS, supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, "
                "ceiling DBM [raise], continuity, local-only on|off, peer ON_AIR FAILED MUTED LOCAL_ONLY REVISION, "
-               "blackbox-keep ID, blackbox-free ID, quit";
+               "blackbox-keep ID, blackbox-free ID, holdover-renew, power-cycle, quit";
     }
 
     // The mute of the socket. The simulated RF follows the state, so it is confirmed when the state holds no RF.
     MuteResult mute() {
         cancel_resume();
         loop_.request_mute();
+        bool fpga_silent = true;
+        if (port_ != nullptr) {
+            fpga_holds_ = false;
+            fpga_silent = port_->disarm().ok();
+        }
         loop_.turn(now_);
+        if (port_ != nullptr) {
+            fpga_ = port_->read();
+            fpga_silent = fpga_silent && fpga_ && fpga_->muted && !fpga_->rf_on;
+        }
         keep();
-        return tx_.on_air() ? MuteResult::NotMuted : MuteResult::Confirmed;
+        if (tx_.on_air() || (port_ != nullptr && fpga_ && fpga_->rf_on)) {
+            return MuteResult::NotMuted;
+        }
+        return fpga_silent ? MuteResult::Confirmed : MuteResult::Unconfirmed;
+    }
+
+    // A new period without reference for an FM transmitter whose time is used up. Empty when taken, otherwise why not.
+    // It arms nothing. The count is saved before the order is answered.
+    std::string renew_holdover(const std::string& actor, const std::string& origin) {
+        read_bench();
+        if (!holdover_) {
+            return "no time without reference is configured";
+        }
+        if (tx_.state() != TxState::DisarmedReady) {
+            return "state " + std::string(tx_state_name(tx_.state()));
+        }
+        if (healthy_[static_cast<std::size_t>(Condition::ReferenceOk)]) {
+            return "there is a reference: nothing is counted";
+        }
+        if (local_only_ && origin != "panel") {
+            return "local only: from the panel";
+        }
+        HoldoverAccount renewed = *holdover_;
+        if (!renewed.renew_by_order(Profile{})) {
+            return "the time without reference is not used up";
+        }
+        if (!save_holdover_state(renewed.state())) {
+            return "the count cannot be saved";
+        }
+        holdover_ = renewed;
+        renewed_by_ = (actor.empty() ? std::string("unknown") : actor) + (origin.empty() ? "" : "@" + origin);
+        read_bench();
+        return {};
+    }
+
+    std::string renew_holdover_order(const std::string& actor, const std::string& origin) {
+        const std::string refused = renew_holdover(actor, origin);
+        return refused.empty() ? detail::supervisor_answer("completed", "a new period without reference")
+                               : detail::supervisor_answer("rejected", refused);
+    }
+
+    // Takes the power of the screen and front LEDs away for two seconds (simulated switch). Empty when done.
+    std::string power_cycle() {
+        if (copying_) {
+            return "a copy or recording is running";
+        }
+        if (screen_off()) {
+            return "already off";
+        }
+        if (screen_cycles_ >= kScreenCyclesMax) {
+            return "too many power cycles of the screen";
+        }
+        ++screen_cycles_;
+        screen_off_until_ = now_ + kScreenOffMs;
+        return {};
+    }
+
+    std::string power_cycle_order() {
+        const std::string refused = power_cycle();
+        return refused.empty() ? detail::supervisor_answer("completed", "screen power cycling")
+                               : detail::supervisor_answer("rejected", refused);
     }
 
     // The first order over the socket: the same as "arm" at the console. A refusal names the state and what is missing.
@@ -364,6 +486,10 @@ public:
         read_bench();
         if (!tx_.activate(arm_id, now_)) {
             return detail::supervisor_answer("rejected", why_not());
+        }
+        const std::string refused = activate_fpga();
+        if (!refused.empty()) {
+            return detail::supervisor_answer("rejected", refused);
         }
         keep();
         note_on_air();
@@ -394,7 +520,7 @@ public:
                "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
                ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
                ",\"state_saved\":" + word(!save_failed_) + ",\"level_ceiling_dbm\":" +
-               (ceiling_tenths_ ? level_text(*ceiling_tenths_) : std::string("null")) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + ",\"simulated\":true}\n";
+               (ceiling_tenths_ ? level_text(*ceiling_tenths_) : std::string("null")) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + link_fields() + ",\"simulated\":true}\n";
     }
 
     std::string describe() const {
@@ -406,6 +532,144 @@ public:
     }
 
 private:
+    bool screen_off() const { return now_ < screen_off_until_; }
+
+    // Read before anything is decided. What the FPGA holds that this end does not want is taken back, and the less
+    // permissive of the two states wins.
+    void read_fpga() {
+        if (port_ == nullptr) {
+            return;
+        }
+        fpga_ = port_->read();
+        if (!fpga_) {
+            return;  // FPGA_READY falls: armed or on air it latches
+        }
+        if (fpga_->fault_bits != 0) {
+            tx_.latch("FPGA_FAULT");
+        } else if (tx_.rf_requested() && !fpga_->armed()) {
+            tx_.mute("the FPGA disarmed");
+            fpga_holds_ = false;
+        } else if (fpga_->armed() && !tx_.rf_requested() && tx_.state() != TxState::ArmPending) {
+            fpga_holds_ = true;
+        }
+        // A new session means a load of the FPGA or a new start of the link: the ceiling is sent again.
+        if (ceiling_tenths_ && port_->sessions() != ceiling_session_ && !tx_.rf_requested()) {
+            if (port_->ceiling(simulated_ceiling_gain(*ceiling_tenths_)).ok()) {
+                ceiling_session_ = port_->sessions();
+            }
+        }
+    }
+
+    void release_fpga() {
+        if (port_ != nullptr && fpga_holds_ && !tx_.rf_requested()) {
+            fpga_holds_ = !port_->disarm().ok();
+        }
+    }
+
+    // The second half of arming: the FPGA first, then the state machine.
+    void finish_arming() {
+        const bool loop = healthy_[static_cast<std::size_t>(Condition::InterlockOk)];
+        if (port_ != nullptr && loop) {
+            const PortAnswer answer = port_->arm(arm_validity_ms_);
+            fpga_holds_ = true;  // also without an answer: it may have armed
+            if (!answer.ok() || answer.number("arm_id") == 0) {
+                tx_.mute("the FPGA refused to arm: " + answer.result);
+                return;
+            }
+            fpga_arm_id_ = answer.number("arm_id");
+        }
+        arm_id_ = tx_.arm_tested(loop, now_);
+    }
+
+    // After this end has accepted the activation. Empty when the FPGA took it too; otherwise everything is taken back.
+    std::string activate_fpga() {
+        if (port_ == nullptr) {
+            return {};
+        }
+        const PortAnswer answer = port_->activate(fpga_arm_id_);
+        if (answer.ok()) {
+            fpga_ = port_->read();
+            if (fpga_ && fpga_->on_air()) {
+                return {};
+            }
+        }
+        const std::string why = "the FPGA did not activate: " + answer.result;
+        tx_.mute(why);
+        release_fpga();
+        return why;
+    }
+
+    void load_holdover_account(const std::string& state_dir, const ReferenceLimits& limits) {
+        if (!limits.loaded) {
+            return;
+        }
+        HoldoverState state;
+        if (!state_dir.empty()) {
+            holdover_store_ = std::make_unique<StateStore>(state_dir, "holdover");
+            StoredState stored;
+            const LoadStatus status = holdover_store_->load(stored);
+            if (status == LoadStatus::Loaded) {
+                state = parse_holdover_record(stored.document);
+            } else if (status == LoadStatus::Damaged) {
+                state = exhausted_holdover();
+            }
+            if (state.had_reference && state.spent_s < kHoldoverExhausted - kHoldoverStartPenaltyS) {
+                state.spent_s += kHoldoverStartPenaltyS;
+            }
+        }
+        holdover_.emplace(limits, state);
+    }
+
+    // Whole seconds with the reference of the bench as it reads; saved on a change of the reference and once a minute.
+    void count_reference(std::uint64_t elapsed_ms) {
+        if (!holdover_) {
+            return;
+        }
+        const bool valid = healthy_[static_cast<std::size_t>(Condition::ReferenceOk)];
+        reference_ms_ += elapsed_ms;
+        const auto whole = static_cast<std::int64_t>(reference_ms_ / 1000);
+        reference_ms_ %= 1000;
+        const bool changed = !reference_seen_ || valid != reference_was_;
+        holdover_->advance(whole, valid);
+        reference_seen_ = true;
+        reference_was_ = valid;
+        keep_holdover(changed);
+    }
+
+    bool save_holdover_state(const HoldoverState& state) {
+        if (holdover_store_ == nullptr) {
+            return true;
+        }
+        std::string record = holdover_record(state);
+        record.pop_back();
+        // Twice, so that neither copy keeps the older count.
+        const StoredState stored{0, "", 0, record};
+        holdover_save_failed_ = !(holdover_store_->save(stored) && holdover_store_->save(stored));
+        return !holdover_save_failed_;
+    }
+
+    void keep_holdover(bool now) {
+        if (holdover_ && (now || holdover_save_failed_ || now_ - holdover_saved_at_ >= kHoldoverSaveEveryMs)) {
+            holdover_saved_at_ = now_;
+            save_holdover_state(holdover_->state());
+        }
+    }
+
+    // The screen power, and with them the time without reference and the FPGA when they are there.
+    std::string link_fields() const {
+        std::string out = std::string(",\"screen_power\":") + (screen_off() ? "false" : "true");
+        if (holdover_) {
+            out += ",\"holdover_consumed_s\":" + std::to_string(std::min(holdover_->state().spent_s, holdover_->limit_s({}))) +
+                   ",\"holdover_limit_s\":" + std::to_string(holdover_->limit_s({})) + ",\"holdover_renewed_by\":\"" +
+                   renewed_by_ + "\",\"holdover_saved\":" + (holdover_save_failed_ ? "false" : "true");
+        }
+        if (port_ != nullptr) {
+            out += ",\"fpga_state\":\"" + (fpga_ ? fpga_->state : std::string("UNKNOWN")) + "\",\"fpga_fault_bits\":" +
+                   (fpga_ ? std::to_string(fpga_->fault_bits) : std::string("null"));
+        }
+        return out;
+    }
+
     std::int64_t seconds() const { return wall_s_ ? *wall_s_ : static_cast<std::int64_t>(now_ / 1000); }
 
     bool peer_watched() const { return peer_seen_ || continuity_.standby_unit; }
@@ -489,6 +753,14 @@ private:
 
     // To the simulated FPGA; kept here only when it answers that it holds it.
     bool send_ceiling(int tenths) {
+        if (port_ != nullptr) {
+            if (!port_->ceiling(simulated_ceiling_gain(tenths)).ok()) {
+                return false;
+            }
+            ceiling_session_ = port_->sessions();
+            ceiling_tenths_ = tenths;
+            return true;
+        }
         const bool idle = tx_.state() == TxState::DisarmedReady || tx_.state() == TxState::BootSafe ||
                           tx_.state() == TxState::FaultLatched;
         const CeilingReply reply =
@@ -550,6 +822,10 @@ private:
             hours += (i == 0 ? "" : ",") + (ran ? std::to_string(*ran) : std::string("null"));
         }
         std::string alarms = shed_.level() > 0 ? "PWR_LOAD_SHED" : "";
+        if (holdover_ && !healthy_[static_cast<std::size_t>(Condition::ReferenceOk)] && holdover_->state().had_reference &&
+            holdover_->expired({})) {
+            alarms += alarms.empty() ? kHoldoverAlarm : std::string(" ") + kHoldoverAlarm;
+        }
         if (fans_.change_due()) {
             alarms += alarms.empty() ? "FAN_CHANGE_DUE" : " FAN_CHANGE_DUE";
         }
@@ -600,7 +876,24 @@ private:
         for (std::size_t i = 0; i < kConditionCount; ++i) {
             const auto condition = static_cast<Condition>(i);
             const bool cool = condition != Condition::DacReady || dac_thermal_.usable();
-            tx_.set(condition, healthy_[i] && cool, now_);
+            bool value = healthy_[i];
+            // An FM transmitter goes on without its reference while there is time left of the one it had.
+            if (condition == Condition::ReferenceOk && !value && holdover_) {
+                value = holdover_->state().had_reference && !holdover_->expired({});
+            }
+            if (port_ != nullptr) {
+                if (condition == Condition::FpgaReady) {
+                    value = value && fpga_.has_value();
+                } else if (condition == Condition::ClocksValid) {
+                    value = value && fpga_ && fpga_->clock_ok;
+                } else if (condition == Condition::WatchdogOk) {
+                    value = value && fpga_ && fpga_->heartbeat_seen;
+                } else if (condition == Condition::RfPathValid) {
+                    // The mute has to read as the state says it should.
+                    value = value && fpga_ && fpga_->muted == !tx_.on_air();
+                }
+            }
+            tx_.set(condition, value && cool, now_);
         }
     }
 
@@ -659,6 +952,24 @@ private:
     bool uses_reference_ = true;
     bool local_only_ = false;
     bool peer_seen_ = false;
+    FpgaPort* port_ = nullptr;
+    std::function<std::uint64_t()> beat_ns_;
+    std::optional<FpgaStatus> fpga_;
+    std::uint64_t beat_at_ms_ = 0;
+    std::uint32_t fpga_arm_id_ = 0;
+    std::uint32_t ceiling_session_ = 0;
+    bool fpga_holds_ = false;
+    bool beaten_ = false;
+    std::optional<HoldoverAccount> holdover_;
+    std::unique_ptr<StateStore> holdover_store_;
+    std::uint64_t holdover_saved_at_ = 0;
+    std::uint64_t reference_ms_ = 0;
+    bool holdover_save_failed_ = false;
+    bool reference_was_ = false;
+    bool reference_seen_ = false;
+    std::string renewed_by_;
+    std::uint64_t screen_off_until_ = 0;
+    int screen_cycles_ = 0;
 };
 
 }  // namespace synwave::control

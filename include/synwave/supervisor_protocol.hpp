@@ -15,11 +15,17 @@
 // Continuity (docs/CONTINUITY.md): {"v":1,"type":"continuity.get"} reads what is offered, and {"v":1,"action":"peer",
 // "on_air":B,"failed":B,"muted":B,"local_only":B,"config_revision":N} passes on what the other unit says of itself.
 // Neither orders anything.
+// {"v":1,"action":"holdover.renew","actor":"NAME","origin":"panel"} gives an FM transmitter whose time without reference
+// is used up a new period (docs/REFERENCE_HOLDOVER.md); it arms nothing and is an order towards the air, so a program takes
+// it only when it takes "arm". {"v":1,"action":"hmi.power_cycle"} switches the screen and front LEDs off and on again;
+// a program takes it only from the user it is told the screen service runs as.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -273,17 +279,72 @@ inline bool is_peer(std::string_view text, PeerReport& report) {
     return true;
 }
 
+// The members of one flat object of 4096 bytes at most; text and numbers or words are kept as written. A member twice
+// is refused.
+inline std::optional<std::map<std::string, std::string, std::less<>>> parse_flat_object(std::string_view text) {
+    if (text.size() > 4096) {
+        return std::nullopt;
+    }
+    std::map<std::string, std::string, std::less<>> out;
+    std::size_t at = 0;
+    if (!take(text, at, '{')) {
+        return std::nullopt;
+    }
+    do {
+        std::string_view key;
+        std::string_view value;
+        bool quoted = false;
+        if (!take_string(text, at, key) || !take(text, at, ':') || !take_scalar(text, at, value, quoted) ||
+            !out.emplace(key, value).second) {
+            return std::nullopt;
+        }
+    } while (take(text, at, ','));
+    if (!take(text, at, '}')) {
+        return std::nullopt;
+    }
+    skip_blanks(text, at);
+    if (at != text.size()) {
+        return std::nullopt;
+    }
+    return out;
+}
+
 inline std::string supervisor_answer(std::string_view status, std::string_view reason) {
     return "{\"v\":1,\"status\":\"" + std::string(status) + "\",\"reason\":\"" + std::string(reason) + "\"}\n";
 }
 
 }  // namespace detail
 
+// Orders a program may take beside the older ones. Each returns the whole answer line.
+struct ExtraOrders {
+    std::function<std::string(const std::string& actor, const std::string& origin)> renew_holdover;
+    std::function<std::string()> power_cycle;
+};
+
 // The answer line to one request line (without its line feed). Each callback is called only for a well formed request of
 // its own; without `air` the program takes no order towards the air.
 inline std::string answer_supervisor_line(std::string_view line, const MuteOrder& mute, const StateQuery& state = {},
                                           const AirOrders& air = {}, const CeilingOrder& ceiling = {},
-                                          const ContinuityOrders& continuity = {}) {
+                                          const ContinuityOrders& continuity = {}, const ExtraOrders& extra = {}) {
+    if ((extra.renew_holdover || extra.power_cycle) && line.size() < kSupervisorLineMax) {
+        const auto object = detail::parse_flat_object(line);
+        const auto text = [&object](const char* key) {
+            const auto found = object->find(key);
+            return found == object->end() ? std::string() : found->second;
+        };
+        // An actor name or an origin is a short word without escapes: it goes into the state line.
+        const auto plain = [](const std::string& word) {
+            return word.size() <= 32 && word.find_first_of("\\\"{}") == std::string::npos;
+        };
+        if (object && text("v") == "1") {
+            if (extra.renew_holdover && text("action") == "holdover.renew" && plain(text("actor")) && plain(text("origin"))) {
+                return extra.renew_holdover(text("actor"), text("origin"));
+            }
+            if (extra.power_cycle && text("action") == "hmi.power_cycle") {
+                return extra.power_cycle();
+            }
+        }
+    }
     if (state && line.size() < kSupervisorLineMax && detail::is_request(line, "type", "state.get")) {
         return state();
     }
