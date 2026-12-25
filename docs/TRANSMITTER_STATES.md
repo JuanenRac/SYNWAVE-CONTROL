@@ -18,6 +18,10 @@ A condition counts only while its latest reading is true and not older than its 
 
 `load_tx_limits()` reads the ages and time limits from a private file outside the repository; without it nothing arms. `tests/transmitter_limits_example.cfg` shows the keys with invented values.
 
+## Temperature of the converter module
+
+Above 85 degrees the converter module is not usable (`dac_thermal.hpp`): the condition `DAC_READY` is lost, so armed or on air a fault latches and the RF goes. Without a reading it is not usable either. It comes back only at 80 degrees or below, and nothing is armed by that. Both figures are proposals, not measured. In the simulated supervisor the sensor is the console order `dac-temp CELSIUS` or `dac-temp unread`.
+
 ## The simulated supervisor (Linux)
 
 `synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling]` starts disarmed. Its console takes `arm`, `activate`, `stop`, `mute`, `recover`, `break NAME`, `restore NAME`, `state` and `quit`. The socket takes the mute, `{"v":1,"type":"state.get"}` and a lower ceiling of the output level (below). Only when the program is started with `--socket-arm` (off by default) does it also take `{"v":1,"action":"arm"}`, answered with `arm_id` and `expires_in_ms`, and `{"v":1,"action":"activate","arm_id":N}`: that is how the simulated unit is put on air through SYNWAVE-SERVER. Nothing is sent again by either side, and a mute cancels the arming.

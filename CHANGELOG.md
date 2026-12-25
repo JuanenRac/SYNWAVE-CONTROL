@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Silence when the converter module is over 85 degrees or has no temperature reading, with release at 80 degrees (`dac_thermal.hpp`, console order `dac-temp` of the simulated supervisor). Simulation only; the figures are proposals.
+
 ## [0.0.5] - Resume offer, reserve unit and black box in the simulated supervisor
 
 - README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
