@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
+- CI: a push starts the workflow only on `main`, so a pull request is checked once.
+
 ### Added
 
 - Simulated supervisor: an offer to resume after a mains cut (`continuity.hpp`, `docs/CONTINUITY.md`). Off unless a settings file switches it on; it never arms or gives the RF, and the usual arm and activate orders take it. Simulation only.

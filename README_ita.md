@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologie | C++20 |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
-| Test | 25 (`ctest`) |
+| Test | 26 (`ctest`) |
 
 ## 📡 Che cos'è
 
@@ -72,6 +72,8 @@ Scenari coperti dai test sull'host: avvio, armamento e attivazione, inibizione R
 ## 🔧 Cosa c'è oggi
 
 Un'interfaccia di dispositivo e un collegamento FPGA simulato che parte muto, può essere silenziato su richiesta, torna muto al reset o alla perdita del battito e indica se il battito è attivo. Un gemello host del trasmettitore (tre stadi di potenza con latenza, battito, interblocco, sensore di temperatura e guasti iniettabili) con un supervisore che lo avvia, lo silenzia e lo ferma in un ordine configurato. Un file di configurazione letto in modo rigoroso (chiavi sconosciute e limiti incoerenti vengono rifiutati) e scenari deterministici con seme fisso. Solo simulazione, con test. Il supervisore non riattiva mai la RF da solo. Accetta un comando di silenziamento, anche tramite un socket locale di Linux che esiste solo se configurato e servito da un programma supervisore simulato, e ha una disciplina lenta dell'oscillatore di riferimento, disattivata per impostazione predefinita, che non si può attivare finché non sono scelti i suoi valori. Nella stessa simulazione ci sono protezioni dell'amplificatore di potenza, della sua alimentazione e della misura RF, un silenziamento confermato da tre letture, la regola del riferimento esterno con mantenimento, un controllo di ripresa spento per impostazione predefinita e una verifica in sola lettura dei registri di controllo. Senza protezioni o limiti il supervisore non avvia alcuno stadio di potenza. Un supervisore simulato ha gli stati del trasmettitore, con armare e attivare come due comandi separati; anch'esso funziona solo in simulazione. Ha inoltre un registro simulato dei nodi dell'apparato, senza alcun percorso verso la RF.
+
+Il supervisore simulato può anche proporre la ripresa dopo un'interruzione di rete elettrica (spento se non attivato), sorvegliare un apparato di riserva in rete e conservare una scatola nera dell'ultimo minuto prima di un guasto memorizzato. Nulla di questo arma o dà la RF.
 
 ## 📊 Stato del progetto
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologia | C++20 |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
-| Testes | 25 (`ctest`) |
+| Testes | 26 (`ctest`) |
 
 ## 📡 O que é
 
@@ -72,6 +72,8 @@ Cenários cobertos pelos testes no computador anfitrião: arranque, armar e ativ
 ## 🔧 O que existe hoje
 
 Uma interface de dispositivo e uma ligação FPGA simulada que arranca silenciada, pode ser silenciada a pedido, volta a silenciar ao reiniciar ou perder o sinal de vida e indica se esse sinal está ativo. Um gémeo no anfitrião do emissor (três andares de potência com latência, sinal de vida, interbloqueio, sensor de temperatura e falhas injetáveis) com um supervisor que o arranca, silencia e para por uma ordem configurada. Um ficheiro de configuração lido de forma estrita (chaves desconhecidas e limites incoerentes são recusados) e cenários deterministas com semente fixa. Apenas simulação, com testes. O supervisor nunca reativa a RF por si. Aceita uma ordem de silêncio, também por um socket local de Linux que só existe quando configurado e servido por um programa supervisor simulado, e tem uma disciplina lenta do oscilador de referência, desligada por omissão, que não pode ser ativada enquanto os seus valores não forem escolhidos. Na mesma simulação há proteções do amplificador de potência, da sua alimentação e da medição de RF, um silêncio confirmado por três leituras, a regra da referência externa com manutenção, uma verificação de retoma desligada por omissão e uma verificação só de leitura dos registos de controlo. Um supervisor sem proteções ou limites não arranca nenhum andar de potência. Um supervisor simulado tem os estados do emissor, com armar e ativar como duas ordens separadas; também só funciona em simulação. Tem ainda um registo simulado dos nós da unidade, sem qualquer caminho para a RF.
+
+O supervisor simulado pode ainda propor a retoma após um corte de energia (desligado se não for ativado), vigiar um equipamento de reserva pela rede e guardar uma caixa negra do último minuto antes de uma falha retida. Nada disto arma nem dá RF.
 
 ## 📊 Estado do projeto
 
