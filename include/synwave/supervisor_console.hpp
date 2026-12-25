@@ -41,6 +41,7 @@ struct ServiceLimits {
     ContinuityOptions continuity{};  // everything off
     BootCause boot_cause = BootCause::Unknown;
     BlackBoxLimits blackbox{};
+    DacThermalLimits dac{};  // factory: cut above 85, release at 80
 };
 
 class SimulatedSupervisor {
@@ -54,6 +55,7 @@ public:
           arm_validity_ms_(limits.arm_validity_ms),
           fans_(kSimulatedFans, services.fans),
           shed_(services.shed),
+          dac_thermal_(services.dac),
           continuity_(services.continuity),
           peer_(services.continuity, 0),
           uses_reference_(profile.uses_reference) {

@@ -5,7 +5,7 @@
 // =============================================================================
 // SIMULATED supervisor (Linux). Usage: synwave-supervisor-sim LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm]
 // [--no-require-ceiling] (arms without a stored level ceiling; without it none arms) [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
-// [--continuity FILE] (without it nothing is offered) [--boot-cause power|watchdog|software|update|unknown] (simulated;
+// [--dac-limits FILE] (the temperature of the converter module, only lower than the factory 85/80) [--continuity FILE] (without it nothing is offered) [--boot-cause power|watchdog|software|update|unknown] (simulated;
 // only "power" can lead to an offer to resume). Console orders on standard input; the socket, when given, takes the mute, state.get and a lower ceiling of the output
 // level, and "arm", "activate" and a higher ceiling only with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
@@ -42,6 +42,12 @@ int main(int argc, char** argv) {
             options_ok = options_ok && i + 1 < argc && load_fan_limits(argv[++i], services.fans);
         } else if (word == "--shed-limits") {
             options_ok = options_ok && i + 1 < argc && load_shed_limits(argv[++i], services.shed);
+        } else if (word == "--dac-limits") {
+            std::string text;
+            options_ok = options_ok && i + 1 < argc && detail::read_text_file(argv[++i], text);
+            if (options_ok && !parse_dac_thermal_limits(text, services.dac)) {
+                std::fprintf(stderr, "dac limits refused (cut 85 at most, release 5 under it or more): the factory 85/80 stay\n");
+            }
         } else if (word == "--continuity") {
             options_ok = options_ok && i + 1 < argc && load_continuity_options(argv[++i], services.continuity);
         } else if (word == "--boot-cause") {
@@ -52,7 +58,7 @@ int main(int argc, char** argv) {
     }
     argc = kept;
     if (!options_ok || argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] [--continuity FILE] [--boot-cause CAUSE] (every file given has to be readable)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] [--continuity FILE] [--boot-cause CAUSE] [--dac-limits FILE] (every file given has to be readable)\n", argv[0]);
         return 2;
     }
     Config config;
