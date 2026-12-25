@@ -22,9 +22,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# file inside SYNWAVE-CORE/schemas/generated -> copy of this repository
-COPIES = {"shared.hpp": "include/synwave/shared.hpp", "frame.hpp": "include/synwave/frame.hpp",
-          "frame-vectors.txt": "tests/frame_vectors.txt"}
+# file inside SYNWAVE-CORE/schemas -> copy of this repository; the record names each by its file name
+COPIES = {"generated/shared.hpp": "include/synwave/shared.hpp", "generated/frame.hpp": "include/synwave/frame.hpp",
+          "generated/frame-vectors.txt": "tests/frame_vectors.txt", "catalog/can-cases.json": "tests/can_cases.json"}
 RECORD = ROOT / "tools" / "contracts" / "SOURCE.json"
 
 
@@ -39,9 +39,9 @@ def main() -> int:
     options = parser.parse_args()
     wanted = {}
     for name in COPIES:
-        wanted[name] = text_of(options.core / "schemas" / "generated" / name)
+        wanted[name] = text_of(options.core / "schemas" / name)
         if wanted[name] is None:
-            print(f"CONTRACTS=FAIL no schemas/generated/{name} in {options.core}", file=sys.stderr)
+            print(f"CONTRACTS=FAIL no schemas/{name} in {options.core}", file=sys.stderr)
             return 1
     if options.check:
         differs = [target for name, target in COPIES.items() if wanted[name] != text_of(ROOT / target)]
@@ -51,7 +51,7 @@ def main() -> int:
         (ROOT / target).write_text(wanted[name], encoding="utf-8", newline="\n")
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     record = {"source": "SYNWAVE-CORE",
-              "sha256": {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in wanted.items()}}
+              "sha256": {Path(name).name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in wanted.items()}}
     RECORD.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"CONTRACTS=PASS copied={len(COPIES)}")
     return 0

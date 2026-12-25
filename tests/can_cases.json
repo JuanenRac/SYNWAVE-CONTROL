@@ -1,0 +1,39 @@
+{
+ "note": "Frames every implementation of can.json must produce and read back. `id` and `data` are hexadecimal; `fields` are the raw integers, before the scale. The bytes were written from the layout table, not from a program.",
+ "frames": [
+  {"message": "ALARM", "address": 1, "id": "001", "data": "0501030507008813", "fields": {"code": 261, "severity": 3, "flags": 5, "number": 7, "value": 5000}},
+  {"message": "INHIBIT", "address": 0, "id": "100", "data": "0209000000000000", "fields": {"reason": 2, "counter": 9}},
+  {"message": "COMMAND", "address": 23, "id": "137", "data": "0b043f0050000000", "fields": {"order": 11, "counter": 4, "parameter": 63, "value": 80}},
+  {"message": "COMMAND", "address": 16, "id": "130", "data": "0a05000000000000", "fields": {"order": 10, "counter": 5, "parameter": 0, "value": 0}},
+  {"message": "COMMAND_ACK", "address": 9, "id": "149", "data": "0206000010270000", "fields": {"order": 2, "counter": 6, "result": 0, "detail": 0, "value": 10000}},
+  {"message": "HOST_HEARTBEAT", "address": 0, "id": "200", "data": "3412030101000002", "fields": {"counter": 4660, "equipment_state": 3, "flags": 1, "boot": 1, "version_major": 0, "version_minor": 2}},
+  {"message": "NODE_HEARTBEAT", "address": 23, "id": "237", "data": "0100010602000000", "fields": {"counter": 1, "state": 1, "flags": 6, "boot": 2, "active_faults": 0, "version_major": 0}},
+  {"message": "MEAS_DC", "address": 1, "id": "301", "data": "8813e803ea030702", "fields": {"drain_voltage": 5000, "current_a": 1000, "current_b": 1002, "quality": 7, "sample": 2}},
+  {"message": "MEAS_RF", "address": 2, "id": "322", "data": "1027640096000703", "fields": {"forward": 10000, "reflected": 100, "drive": 150, "quality": 7, "sample": 3}},
+  {"message": "MEAS_THERMAL", "address": 3, "id": "343", "data": "90012c019cff0701", "fields": {"temperature_1": 400, "temperature_2": 300, "temperature_3": -100, "quality": 7, "sample": 1}},
+  {"message": "MEAS_GATE", "address": 7, "id": "367", "data": "c4090000000001ff", "fields": {"gate_a": 2500, "gate_b": 0, "quality": 1, "sample": 255}},
+  {"message": "MEAS_PSU", "address": 17, "id": "391", "data": "8813d00788130704", "fields": {"output_voltage": 5000, "output_current": 2000, "setpoint": 5000, "quality": 7, "sample": 4}},
+  {"message": "MEAS_FAN", "address": 23, "id": "3b7", "data": "0350a00f64000700", "fields": {"fan": 3, "applied": 80, "speed": 4000, "current": 100, "quality": 7, "flags": 0}},
+  {"message": "MEAS_FAN_SUPPLY", "address": 23, "id": "3d7", "data": "c012900100000309", "fields": {"voltage": 4800, "current": 400, "quality": 3, "sample": 9}},
+  {"message": "MEAS_PSU_AUX", "address": 25, "id": "3f9", "data": "c0122c01c8000701", "fields": {"voltage": 4800, "current": 300, "driver_current": 200, "quality": 7, "sample": 1}},
+  {"message": "CLAIM", "address": 23, "id": "417", "data": "0605040302013000", "fields": {"fingerprint": 1108152157446, "node_type": 48, "version_major": 0}},
+  {"message": "INFO", "address": 1, "id": "421", "data": "0001020304050607", "fields": {"page": 0, "data": 1976943448883713}},
+  {"message": "LOG_DATA", "address": 1, "id": "501", "data": "0300010a0b0c0d0e", "fields": {"record": 3, "part": 1, "data": 60348435210}},
+  {"message": "FW_CONTROL", "address": 17, "id": "611", "data": "0103000100000400", "fields": {"operation": 1, "argument_1": 3, "argument_2": 0, "argument_3": 1, "value": 262144}},
+  {"message": "FW_DATA", "address": 17, "id": "631", "data": "0100010203040506", "fields": {"index": 1, "data": 6618611909121}},
+  {"message": "FW_STATUS", "address": 17, "id": "651", "data": "02002000ffffffff", "fields": {"state": 2, "result": 0, "first_index": 32, "received": 4294967295}}
+ ],
+ "refused": [
+  {"why": "class 7 is reserved", "id": "700", "data": "0000000000000000"},
+  {"why": "address 31 is reserved", "id": "11f", "data": "0000000000000000"},
+  {"why": "not a message of class 1", "id": "161", "data": "0000000000000000"},
+  {"why": "more than 11 bits", "id": "900", "data": "0000000000000000"},
+  {"why": "fewer than 8 bytes", "id": "100", "data": "0209"},
+  {"why": "an unused byte is not zero", "id": "100", "data": "0209000000000001"}
+ ],
+ "quality": [
+  {"why": "the current of the second half is not measured", "message": "MEAS_DC", "data": "8813e80300000301", "values": {"drain_voltage": 50.0, "current_a": 10.0, "current_b": null}},
+  {"why": "nothing is valid, so nothing is read as zero", "message": "MEAS_RF", "data": "0000000000000001", "values": {"forward": null, "reflected": null, "drive": null}},
+  {"why": "a temperature below zero", "message": "MEAS_THERMAL", "data": "9cff000000000101", "values": {"temperature_1": -10.0, "temperature_2": null, "temperature_3": null}}
+ ]
+}

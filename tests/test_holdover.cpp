@@ -45,10 +45,22 @@ Config defaults() {
 }
 
 bool dab_and_single_frequency_need_a_reference_to_arm() {
-    HoldoverAccount account(example_limits());
-    CHECK(account.may_arm(kFm));
+    // A unit that never had a reference may transmit, and says so; the strict option refuses it.
+    HoldoverAccount fresh(example_limits());
+    fresh.advance(10, false);
+    CHECK(fresh.never_referenced());
+    CHECK(fresh.may_arm(kFm));
+    CHECK(fresh.may_arm(kDab));
+    CHECK(fresh.may_arm(kSfnFm));
+    CHECK(!fresh.must_stop(kDab));
+    CHECK(!fresh.renew_by_order(kFm, 1000 * kDay));  // nothing was lost, nothing to renew
+    ReferenceLimits strict = example_limits();
+    strict.require_first_reference = true;
+    HoldoverAccount account(strict);
+    CHECK(!account.may_arm(kFm));
     CHECK(!account.may_arm(kDab));
     CHECK(!account.may_arm(kSfnFm));
+    CHECK(account.must_stop(kSfnFm));
     account.advance(1, true);
     CHECK(account.may_arm(kDab));
     CHECK(account.may_arm(kSfnFm));
@@ -111,6 +123,21 @@ bool the_count_is_cleared_only_by_a_reference_held_long_enough_or_a_person() {
     account.advance(kDay, false);
     account.advance(limits.recover_s, true);
     CHECK(account.state().spent_s == 0);
+    return true;
+}
+
+bool a_new_period_may_be_asked_for_near_the_end() {
+    const ReferenceLimits limits = example_limits();
+    const std::int64_t fm = limits.holdover_fm_days * kDay;
+    HoldoverAccount account(limits);
+    account.advance(1, true);
+    account.advance(fm - kDay - 1, false);
+    CHECK(!account.renew_by_order(kFm));        // only once used up
+    CHECK(!account.renew_by_order(kFm, kDay));  // one second too early
+    account.advance(1, false);
+    CHECK(!account.renew_by_order(kDab, kDay));
+    CHECK(account.renew_by_order(kFm, kDay));
+    CHECK(account.remaining_s(kFm) == fm);
     return true;
 }
 
@@ -286,6 +313,7 @@ int main() {
         {"a_profile_that_needs_a_reference_is_refused_without_an_account",
          a_profile_that_needs_a_reference_is_refused_without_an_account},
         {"a_resume_goes_with_the_lock", a_resume_goes_with_the_lock},
+        {"a new period may be asked for near the end", a_new_period_may_be_asked_for_near_the_end},
         {"nothing_is_allowed_without_the_limits_file", nothing_is_allowed_without_the_limits_file},
     });
 }

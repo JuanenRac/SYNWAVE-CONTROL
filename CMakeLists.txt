@@ -27,7 +27,8 @@ set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_contro
     test_decision_loop test_state_store test_config_coordinator
     test_fan_service test_load_shed test_level_ceiling
     test_frame_codec test_sim_fpga_device test_continuity
-    test_dac_thermal test_fpga_link_supervisor)
+    test_dac_thermal test_fpga_link_supervisor
+    test_can_service test_carrier_i2c test_pair)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket test_link_socket)
@@ -60,6 +61,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(synwave-link-sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
   add_test(NAME sim_programs_over_their_sockets COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_programs.sh
     $<TARGET_FILE:synwave-link-sim> $<TARGET_FILE:synwave-supervisor-sim> ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  # The host end of the CAN bus and the messages of a pair, each with the supervisor, over their sockets.
+  add_executable(synwave-can-sim tools/can_sim_main.cpp)
+  target_include_directories(synwave-can-sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  add_executable(synwave-pair-sim tools/pair_sim_main.cpp)
+  target_include_directories(synwave-pair-sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  add_test(NAME can_and_pair_over_their_sockets COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_can_pair.sh
+    $<TARGET_FILE:synwave-can-sim> $<TARGET_FILE:synwave-pair-sim> $<TARGET_FILE:synwave-supervisor-sim>
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 endif()
 
 # The OCXO discipline and its telemetry, against the host twin. discipline_defaults.cfg is the shipped file (loop off).

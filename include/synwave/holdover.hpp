@@ -3,8 +3,9 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// How long the transmitter may go on without its external reference. A DAB or single-frequency profile is not armed
-// without one. Once a reference that was there is lost, the time without it and the largest estimated frequency error are
+// How long the transmitter may go on without its external reference. A unit that never had one may transmit, with an
+// alarm, unless the strict option is on (off by default; meant for DAB in a single-frequency network). A DAB or
+// single-frequency profile that had one is not armed without it. Once a reference that was there is lost, the time without it and the largest estimated frequency error are
 // counted and kept across restarts; past the limit of the profile, transmission stops and needs a new order. Simulation.
 #pragma once
 
@@ -45,6 +46,8 @@ struct ReferenceLimits {
     std::uint32_t freq_limit_dab_hz = 0;
     std::uint32_t resume_max = 0;
     std::uint32_t resume_window_s = 0;
+    // A choice of the unit, not one of the numbers of the file: no order to transmit until a reference was seen once.
+    bool require_first_reference = false;
 };
 
 // All names are required. Zero is refused except for `resume_max`, where it forbids every resume.
@@ -57,7 +60,7 @@ inline bool parse_reference_limits(const std::string& text, ReferenceLimits& lim
         v[0] == 0 || v[1] == 0 || v[2] == 0 || v[3] == 0 || v[4] == 0 || v[6] == 0) {
         return false;
     }
-    limits = {true, v[0], v[1], v[2], v[3], v[4], v[5], v[6]};
+    limits = {true, v[0], v[1], v[2], v[3], v[4], v[5], v[6], false};
     return true;
 }
 
@@ -181,14 +184,25 @@ public:
 
     // Whether a new order to transmit may be taken, and whether a transmission under way has to stop.
     bool may_arm(const Profile& profile) const {
+        if (never_referenced()) {
+            return limits_.loaded && !limits_.require_first_reference;
+        }
         return limits_.loaded && (valid_ || (!profile.needs_reference() && !expired(profile)));
     }
-    bool must_stop(const Profile& profile) const { return !valid_ && expired(profile); }
+    bool must_stop(const Profile& profile) const {
+        if (never_referenced() && limits_.loaded) {
+            return limits_.require_first_reference;
+        }
+        return !valid_ && expired(profile);
+    }
+    // No reference was ever seen: something to show as an alarm.
+    bool never_referenced() const { return !valid_ && !state_.had_reference; }
 
-    // A person orders an FM transmission to go on without reference after the time ran out: a new period. Never for a
-    // profile that needs a reference, and it gives no RF by itself.
-    bool renew_by_order(const Profile& profile) {
-        if (!limits_.loaded || profile.needs_reference() || !expired(profile)) {
+    // A person orders an FM transmission to go on without reference: a new period, once the time ran out or when no more
+    // than `window_s` of it is left. Never for a profile that needs a reference, and it gives no RF by itself.
+    bool renew_by_order(const Profile& profile, std::int64_t window_s = 0) {
+        if (!limits_.loaded || profile.needs_reference() || !state_.had_reference ||
+            (!expired(profile) && remaining_s(profile) > window_s)) {
             return false;
         }
         state_.spent_s = 0;

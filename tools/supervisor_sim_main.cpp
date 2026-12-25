@@ -7,7 +7,11 @@
 // [--no-require-ceiling] (arms without a stored level ceiling; without it none arms) [--fan-limits FILE] [--shed-limits FILE] (without them fan hours are counted and no load is switched)
 // [--dac-limits FILE] (the temperature of the converter module, only lower than the factory 85/80) [--continuity FILE] (without it nothing is offered) [--boot-cause power|watchdog|software|update|unknown] (simulated;
 // only "power" can lead to an offer to resume). [--reference-limits FILE] (counts the time without reference and lets an FM transmitter go on for it; without it there is
-// none) [--link DIR] (arms and transmits only through synwave-link-sim on DIR/link.sock and DIR/link-hb.sock, and gives
+// none) [--renew-window-days N] (a new period may be
+// asked for when no more than N days are left; 7 by default, 0 only once used up) [--require-first-reference] (no
+// order to transmit until a reference was seen once; off by default) [--can DIR] (PA_READY and COOLING_OK also need
+// synwave-can-sim on DIR/can.sock) [--level-calibration FILE] (the two limits of the output level on the simulated
+// attenuator) [--link DIR] (arms and transmits only through synwave-link-sim on DIR/link.sock and DIR/link-hb.sock, and gives
 // it the heartbeat) [--hmi-uid N] (the user allowed to order a power cycle of the screen; without it nobody). Console orders on standard input; the socket, when given, takes the mute, state.get and a lower ceiling of the output
 // level, and "arm", "activate" and a higher ceiling only with --socket-arm (off by default). It ends with "quit" or at the end of the input.
 #include <poll.h>
@@ -29,10 +33,12 @@ using namespace synwave::control;
 int main(int argc, char** argv) {
     TxLimits limits;
     bool socket_arm = false;
+    bool require_first_reference = false;
     bool require_ceiling = true;
     ServiceLimits services;
     bool options_ok = true;
     std::string link_dir;
+    std::string can_dir;
     long long hmi_uid = -1;
     // The options are taken out; what is left are the positional arguments.
     int kept = 1;
@@ -58,6 +64,18 @@ int main(int argc, char** argv) {
             options_ok = options_ok && i + 1 < argc && load_continuity_options(argv[++i], services.continuity);
         } else if (word == "--reference-limits") {
             options_ok = options_ok && i + 1 < argc && load_reference_limits(argv[++i], services.reference);
+        } else if (word == "--renew-window-days") {
+            options_ok = options_ok && i + 1 < argc && parse_uid(argv[++i], services.renew_window_days) &&
+                         services.renew_window_days <= 365;
+        } else if (word == "--require-first-reference") {
+            require_first_reference = true;
+        } else if (word == "--level-calibration") {
+            std::string text;
+            options_ok = options_ok && i + 1 < argc && detail::read_text_file(argv[++i], text) &&
+                         parse_level_calibration(text, services.level);
+        } else if (word == "--can") {
+            options_ok = options_ok && i + 1 < argc;
+            can_dir = options_ok ? argv[++i] : "";
         } else if (word == "--link") {
             options_ok = options_ok && i + 1 < argc;
             link_dir = options_ok ? argv[++i] : "";
@@ -72,8 +90,9 @@ int main(int argc, char** argv) {
         }
     }
     argc = kept;
+    services.reference.require_first_reference = require_first_reference;
     if (!options_ok || argc < 2 || argc > 4 || !load_tx_limits(argv[1], limits)) {
-        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] [--continuity FILE] [--boot-cause CAUSE] [--dac-limits FILE] [--reference-limits FILE] [--link DIR] [--hmi-uid N] (every file given has to be readable)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s LIMITS_FILE [SOCKET_PATH [STATE_DIR]] [--socket-arm] [--no-require-ceiling] [--fan-limits FILE] [--shed-limits FILE] [--continuity FILE] [--boot-cause CAUSE] [--dac-limits FILE] [--reference-limits FILE] [--renew-window-days N] [--require-first-reference] [--link DIR] [--can DIR] [--level-calibration FILE] [--hmi-uid N] (every file given has to be readable)\n", argv[0]);
         return 2;
     }
     Config config;
@@ -115,6 +134,10 @@ int main(int argc, char** argv) {
                                           [&](const BeatMessage& beat) { link.beat(beat); }, session);
         supervisor.attach_fpga(*port, monotonic_ns);
     }
+    LinkClient can(can_dir, 20, "can.sock");
+    if (!can_dir.empty()) {
+        supervisor.attach_can([&](const std::string& line) { return can.exchange(line); });
+    }
     const auto start = std::chrono::steady_clock::now();
     const auto now_ms = [&] {
         return static_cast<std::uint64_t>(
@@ -123,7 +146,7 @@ int main(int argc, char** argv) {
     // A pass several times within the shortest age a reading may have.
     // With the link, often enough for its heartbeat.
     const int quarter = static_cast<int>(limits.fast_age_ms / 4 > 0 ? limits.fast_age_ms / 4 : 1);
-    const int period_ms = port && quarter > 10 ? 10 : quarter;
+    const int period_ms = (port || !can_dir.empty()) && quarter > 10 ? 10 : quarter;
     std::string pending;
     for (;;) {
         supervisor.set_wall_clock(static_cast<std::int64_t>(std::time(nullptr)));

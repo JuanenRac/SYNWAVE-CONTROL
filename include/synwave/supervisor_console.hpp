@@ -13,12 +13,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 
 #include "synwave/blackbox.hpp"
+#include "synwave/carrier_i2c.hpp"
 #include "synwave/config_coordinator.hpp"
 #include "synwave/continuity.hpp"
 #include "synwave/dac_thermal.hpp"
@@ -27,6 +29,7 @@
 #include "synwave/fpga_port.hpp"
 #include "synwave/holdover.hpp"
 #include "synwave/level_ceiling.hpp"
+#include "synwave/link_protocol.hpp"
 #include "synwave/load_shed.hpp"
 #include "synwave/state_store.hpp"
 #include "synwave/supervisor_protocol.hpp"
@@ -46,6 +49,8 @@ struct ServiceLimits {
     BlackBoxLimits blackbox{};
     DacThermalLimits dac{};  // factory: cut above 85, release at 80
     ReferenceLimits reference{};  // not loaded: no time without reference is counted and none is given
+    std::uint32_t renew_window_days = 7;  // a new period may be asked for this close to the end; 0: only once used up
+    LevelCalibration level{};  // not loaded: the attenuator stays at its highest attenuation
 };
 
 // The time without reference a unit adds on every start for what it may not have saved, the pause between two saves, the
@@ -55,6 +60,9 @@ inline constexpr std::uint64_t kHoldoverSaveEveryMs = 60'000;
 inline constexpr std::uint64_t kScreenOffMs = 2000;
 inline constexpr int kScreenCyclesMax = 3;
 inline constexpr std::uint64_t kBeatEveryMs = 15;
+// The permission to synwave-can, and how long its last summary counts.
+inline constexpr std::uint64_t kCanPermitEveryMs = 100;
+inline constexpr std::uint64_t kCanSummaryAgeMs = 500;
 
 class SimulatedSupervisor {
 public:
@@ -70,7 +78,9 @@ public:
           dac_thermal_(services.dac),
           continuity_(services.continuity),
           peer_(services.continuity, 0),
-          uses_reference_(profile.uses_reference) {
+          uses_reference_(profile.uses_reference),
+          renew_window_s_(std::int64_t{services.renew_window_days} * 86400),
+          level_(services.level) {
         healthy_.fill(true);
         if (!state_dir.empty()) {
             store_ = std::make_unique<StateStore>(state_dir);
@@ -109,6 +119,12 @@ public:
     void attach_fpga(FpgaPort& port, std::function<std::uint64_t()> beat_ns = {}) {
         port_ = &port;
         beat_ns_ = std::move(beat_ns);
+    }
+
+    // With synwave-can attached, PA_READY and COOLING_OK also need its summary, and it is permitted to beat for the
+    // modules only by a turn of the decision that came in time. `exchange` sends one line of can.sock.
+    void attach_can(std::function<std::optional<std::string>(const std::string&)> exchange) {
+        can_ = std::move(exchange);
     }
 
     // Nothing may be armed while no ceiling of the output level is stored. On unless switched off; a damaged record
@@ -178,6 +194,9 @@ public:
             beat_at_ms_ = now_;
             port_->beat(beat_ns_ ? beat_ns_() : now_ * 1'000'000);
         }
+        if (watched && can_) {
+            permit_can();
+        }
         if (resume_ != nullptr) {
             resume_offer();  // the settling time runs although nobody asks
             resume_->observe(tx_.on_air(), seconds());
@@ -188,6 +207,9 @@ public:
         release_fpga();
         shed_.sample(switches_, now_, input_mv_, load_pct_, copying_);
         fans_.advance(elapsed, fan_rpm_, alarm_active());
+        if (ceiling_tenths_) {
+            attenuator_.limits(level_limits(level_, *ceiling_tenths_));
+        }
         keep();
         keep_fans(false);
         record_blackbox();
@@ -224,6 +246,22 @@ public:
                 return "refused: " + refused;
             }
             note_on_air();
+            return describe();
+        }
+        if (word == "attenuator") {
+            std::string cut;
+            in >> cut;
+            std::uint32_t steps = 0;
+            std::uint32_t tenths = 0;
+            if (!number(target, steps) || !number(cut, tenths)) {
+                return "refused: attenuator STEPS CUT_TENTHS_DB";
+            }
+            return attenuator_.set(static_cast<int>(steps), -static_cast<int>(tenths))
+                       ? describe()
+                       : "refused: past a limit of the level, or not read back";
+        }
+        if (word == "i2c" && (target == "fail" || target == "ok")) {
+            i2c_.devices_dead = target == "fail";
             return describe();
         }
         if (word == "continuity") {
@@ -407,7 +445,7 @@ public:
         return fpga_silent ? MuteResult::Confirmed : MuteResult::Unconfirmed;
     }
 
-    // A new period without reference for an FM transmitter whose time is used up. Empty when taken, otherwise why not.
+    // A new period without reference for an FM transmitter whose time is used up or near its end. Empty when taken, otherwise why not.
     // It arms nothing. The count is saved before the order is answered.
     std::string renew_holdover(const std::string& actor, const std::string& origin) {
         read_bench();
@@ -424,8 +462,8 @@ public:
             return "local only: from the panel";
         }
         HoldoverAccount renewed = *holdover_;
-        if (!renewed.renew_by_order(Profile{})) {
-            return "the time without reference is not used up";
+        if (!renewed.renew_by_order(Profile{}, renew_window_s_)) {
+            return "the time without reference is not used up or near its end";
         }
         if (!save_holdover_state(renewed.state())) {
             return "the count cannot be saved";
@@ -519,7 +557,8 @@ public:
                "\",\"rf_requested\":" + word(tx_.rf_requested()) + ",\"fault\":\"" + tx_.fault() +
                "\",\"command_mute\":" + word(!tx_.on_air()) + ",\"rf_permit\":" + word(tx_.rf_requested()) +
                ",\"rf_silent\":" + word(!tx_.on_air()) + ",\"config_revision\":" + std::to_string(config_.revision()) +
-               ",\"state_saved\":" + word(!save_failed_) + ",\"level_ceiling_dbm\":" +
+               ",\"local_only\":" + word(local_only_) + ",\"attenuator_steps\":" +
+               std::to_string(attenuator_.steps()) + ",\"state_saved\":" + word(!save_failed_) + ",\"level_ceiling_dbm\":" +
                (ceiling_tenths_ ? level_text(*ceiling_tenths_) : std::string("null")) + ",\"blockers\":\"" + blocker_names() + "\"," + service_fields() + link_fields() + ",\"simulated\":true}\n";
     }
 
@@ -661,7 +700,8 @@ private:
         if (holdover_) {
             out += ",\"holdover_consumed_s\":" + std::to_string(std::min(holdover_->state().spent_s, holdover_->limit_s({}))) +
                    ",\"holdover_limit_s\":" + std::to_string(holdover_->limit_s({})) + ",\"holdover_renewed_by\":\"" +
-                   renewed_by_ + "\",\"holdover_saved\":" + (holdover_save_failed_ ? "false" : "true");
+                   renewed_by_ + "\",\"holdover_saved\":" + (holdover_save_failed_ ? "false" : "true") +
+                   ",\"reference_never_seen\":" + (holdover_->state().had_reference ? "false" : "true");
         }
         if (port_ != nullptr) {
             out += ",\"fpga_state\":\"" + (fpga_ ? fpga_->state : std::string("UNKNOWN")) + "\",\"fpga_fault_bits\":" +
@@ -822,6 +862,9 @@ private:
             hours += (i == 0 ? "" : ",") + (ran ? std::to_string(*ran) : std::string("null"));
         }
         std::string alarms = shed_.level() > 0 ? "PWR_LOAD_SHED" : "";
+        if (holdover_ && !healthy_[static_cast<std::size_t>(Condition::ReferenceOk)] && !holdover_->state().had_reference) {
+            alarms += alarms.empty() ? "REFERENCE_LOST" : " REFERENCE_LOST";  // never seen: on air is allowed, not hidden
+        }
         if (holdover_ && !healthy_[static_cast<std::size_t>(Condition::ReferenceOk)] && holdover_->state().had_reference &&
             holdover_->expired({})) {
             alarms += alarms.empty() ? kHoldoverAlarm : std::string(" ") + kHoldoverAlarm;
@@ -871,6 +914,22 @@ private:
         }
     }
 
+    void permit_can() {
+        if (can_at_ && now_ - *can_at_ < kCanPermitEveryMs) {
+            return;
+        }
+        can_at_ = now_;
+        const auto answer = can_(std::string("{\"v\":1,\"type\":\"can.permit\",\"bias_allowed\":") +
+                                 (tx_.rf_requested() ? "true" : "false") +
+                                 ",\"equipment_state\":" + std::to_string(static_cast<int>(tx_.state())) + "}");
+        const auto summary = answer ? parse_link_object(*answer) : std::nullopt;
+        if (summary && link_text(*summary, "type") == "can.summary") {
+            can_heard_at_ = now_;
+            can_pa_ready_ = link_text(*summary, "pa_ready") == "true";
+            can_cooling_ok_ = link_text(*summary, "cooling_ok") == "true";
+        }
+    }
+
     void read_bench() {
         dac_thermal_.sample(dac_celsius_);
         for (std::size_t i = 0; i < kConditionCount; ++i) {
@@ -879,7 +938,8 @@ private:
             bool value = healthy_[i];
             // An FM transmitter goes on without its reference while there is time left of the one it had.
             if (condition == Condition::ReferenceOk && !value && holdover_) {
-                value = holdover_->state().had_reference && !holdover_->expired({});
+                value = holdover_->state().had_reference ? !holdover_->expired({})
+                                                         : !holdover_->limits().require_first_reference;
             }
             if (port_ != nullptr) {
                 if (condition == Condition::FpgaReady) {
@@ -892,6 +952,10 @@ private:
                     // The mute has to read as the state says it should.
                     value = value && fpga_ && fpga_->muted == !tx_.on_air();
                 }
+            }
+            if (can_ && (condition == Condition::PaReady || condition == Condition::CoolingOk)) {
+                const bool heard = can_heard_at_ && now_ - *can_heard_at_ <= kCanSummaryAgeMs;
+                value = value && heard && (condition == Condition::PaReady ? can_pa_ready_ : can_cooling_ok_);
             }
             tx_.set(condition, value && cool, now_);
         }
@@ -950,6 +1014,16 @@ private:
     std::optional<std::int64_t> wall_s_;
     std::string seen_fault_;
     bool uses_reference_ = true;
+    std::int64_t renew_window_s_ = 0;
+    LevelCalibration level_;
+    SimI2cBus i2c_;  // the simulated bench
+    ChannelMux mux_{i2c_};
+    AttenuatorStage attenuator_{mux_, i2c_};
+    std::function<std::optional<std::string>(const std::string&)> can_;
+    std::optional<std::uint64_t> can_at_;
+    std::optional<std::uint64_t> can_heard_at_;
+    bool can_pa_ready_ = false;
+    bool can_cooling_ok_ = false;
     bool local_only_ = false;
     bool peer_seen_ = false;
     FpgaPort* port_ = nullptr;
