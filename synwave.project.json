@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "ecosystem": "SYNWAVE",
   "name": "SYNWAVE-CONTROL",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "role": "Hardware abstraction, drivers and supervision",
   "stack": "C++20",
   "technologies": [
@@ -17,7 +17,7 @@
   "hardware_bound": false,
   "family": "Signal chain",
   "parent": "SYNWAVE-CORE",
-  "native_version": "0.0.5",
+  "native_version": "0.0.6",
   "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
   "notes": "Device interface with a simulated FPGA link, a host twin of the transmitter and a supervisor with start, mute and stop orders, tested with deterministic scenarios; simulation only. Nothing has run on SYNWAVE hardware."
 }

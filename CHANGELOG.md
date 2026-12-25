@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.6] - CAN host, carrier rules, unit pair and arming without a first reference
+
 ### Added
 
 - Host end of the CAN bus (`synwave-can-sim`, `docs/CAN_HOST.md`): nodes, `can.summary`, the permission of 200 ms, orders to a node, bus off and fan hours on `can.sock`. `synwave-supervisor-sim --can DIR` then needs it for `PA_READY` and `COOLING_OK`. Simulation only.
