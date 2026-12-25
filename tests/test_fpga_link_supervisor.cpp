@@ -243,7 +243,8 @@ std::string fresh_dir(const char* name) {
 
 ServiceLimits reference_services() {
     ServiceLimits out;
-    out.reference = {true, 1, 1, 600, 10, 10, 1, 100};  // invented: one day without reference
+    out.reference = {true, 1, 1, 600, 10, 10, 1, 100, false};  // invented: one day without reference
+    out.renew_window_days = 0;                          // only once used up
     return out;
 }
 
@@ -281,7 +282,7 @@ bool an_exhausted_count_refuses_to_arm_until_renewed() {
     return true;
 }
 
-bool a_damaged_count_is_exhausted_and_never_referenced_is_refused() {
+bool a_damaged_count_is_exhausted_and_a_new_unit_has_nothing_to_renew() {
     const std::string dir = fresh_dir("synwave_holdover_damaged");
     {
         StateStore store(dir, "holdover");
@@ -296,6 +297,36 @@ bool a_damaged_count_is_exhausted_and_never_referenced_is_refused() {
     unit.command("break REFERENCE_OK");
     unit.step(10);
     CHECK(has(unit.renew_holdover_order("ana", "panel"), "not used up"));
+    return true;
+}
+
+bool a_unit_that_never_had_a_reference_arms_with_an_alarm_unless_strict() {
+    // The reference is broken before the first pass, so none was ever seen.
+    SimulatedSupervisor unit(tx_limits(), {}, {}, reference_services());
+    unit.require_ceiling(false);
+    unit.command("break REFERENCE_OK");
+    unit.step(10);
+    CHECK(has(unit.command("arm"), "ARMED_MUTED"));
+    CHECK(has(unit.state_line(), "\"reference_never_seen\":true"));
+    CHECK(has(unit.state_line(), "REFERENCE_LOST"));
+    ServiceLimits strict = reference_services();
+    strict.reference.require_first_reference = true;
+    SimulatedSupervisor held(tx_limits(), {}, {}, strict);
+    held.require_ceiling(false);
+    held.command("break REFERENCE_OK");
+    held.step(10);
+    CHECK(has(held.command("arm"), "REFERENCE_OK"));
+    held.command("restore REFERENCE_OK");
+    CHECK(has(held.command("arm"), "ARMED_MUTED"));
+    return true;
+}
+
+bool a_new_period_is_taken_in_the_last_days_of_the_window() {
+    ServiceLimits services = reference_services();
+    services.renew_window_days = 1;  // the whole period of this invented unit
+    Bench bench(true, fresh_dir("synwave_holdover_window"), services);
+    bench.say("break REFERENCE_OK");
+    CHECK(has(bench.supervisor->renew_holdover_order("ana", "panel"), "completed"));
     return true;
 }
 
@@ -337,6 +368,8 @@ int main() {
         {"a factory FPGA never arms", a_factory_fpga_never_arms},
         {"a mute reaches the FPGA at once", a_mute_reaches_the_fpga_at_once},
         {"a lost heartbeat latches both ends and needs recovery", lost_heartbeat_latches_both_ends_and_needs_recovery},
+        {"a new unit arms with an alarm unless strict", a_unit_that_never_had_a_reference_arms_with_an_alarm_unless_strict},
+        {"a new period in the last days of the window", a_new_period_is_taken_in_the_last_days_of_the_window},
         {"a lost link silences and latches", a_lost_link_silences_and_latches},
         {"a disarm by the FPGA wins", a_disarm_by_the_fpga_wins},
         {"an open loop at the FPGA latches", an_open_loop_at_the_fpga_latches},
@@ -346,7 +379,7 @@ int main() {
         {"a repeated arm is not taken twice", a_repeated_arm_is_not_taken_twice},
         {"FM goes on for its time and is renewed only when used up", fm_goes_on_for_its_time_and_is_renewed_by_order},
         {"an exhausted count refuses to arm until renewed", an_exhausted_count_refuses_to_arm_until_renewed},
-        {"a damaged count is exhausted, never referenced is not renewed", a_damaged_count_is_exhausted_and_never_referenced_is_refused},
+        {"a damaged count is exhausted, a new unit has nothing to renew", a_damaged_count_is_exhausted_and_a_new_unit_has_nothing_to_renew},
         {"renewal and screen orders are only taken when given", renewal_and_screen_orders_are_only_taken_when_given},
     });
 }

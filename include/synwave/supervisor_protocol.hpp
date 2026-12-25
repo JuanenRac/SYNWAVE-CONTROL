@@ -16,7 +16,7 @@
 // "on_air":B,"failed":B,"muted":B,"local_only":B,"config_revision":N} passes on what the other unit says of itself.
 // Neither orders anything.
 // {"v":1,"action":"holdover.renew","actor":"NAME","origin":"panel"} gives an FM transmitter whose time without reference
-// is used up a new period (docs/REFERENCE_HOLDOVER.md); it arms nothing and is an order towards the air, so a program takes
+// is used up, or near its end, a new period (docs/REFERENCE_HOLDOVER.md); it arms nothing and is an order towards the air, so a program takes
 // it only when it takes "arm". {"v":1,"action":"hmi.power_cycle"} switches the screen and front LEDs off and on again;
 // a program takes it only from the user it is told the screen service runs as.
 #pragma once

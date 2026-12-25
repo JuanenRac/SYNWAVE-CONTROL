@@ -9,7 +9,7 @@ cmake_minimum_required(VERSION 3.22)
 
 file(READ "${ROOT}/tools/contracts/SOURCE.json" record)
 foreach(copy shared.hpp=include/synwave/shared.hpp frame.hpp=include/synwave/frame.hpp
-    frame-vectors.txt=tests/frame_vectors.txt)
+    frame-vectors.txt=tests/frame_vectors.txt can-cases.json=tests/can_cases.json)
   string(REPLACE "=" ";" pair "${copy}")
   list(GET pair 0 name)
   list(GET pair 1 path)

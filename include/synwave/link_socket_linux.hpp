@@ -246,7 +246,8 @@ private:
 // late one is never taken for the next question.
 class LinkClient {
 public:
-    explicit LinkClient(std::string directory, int timeout_ms = 20) : directory_(std::move(directory)), timeout_ms_(timeout_ms) {}
+    explicit LinkClient(std::string directory, int timeout_ms = 20, std::string name = "link.sock")
+        : directory_(std::move(directory)), name_(std::move(name)), timeout_ms_(timeout_ms) {}
     LinkClient(const LinkClient&) = delete;
     LinkClient& operator=(const LinkClient&) = delete;
     ~LinkClient() {
@@ -256,7 +257,7 @@ public:
 
     std::optional<std::string> exchange(const std::string& line) {
         if (lines_ < 0) {
-            lines_ = detail::connect_local(directory_ + "/link.sock", SOCK_STREAM);
+            lines_ = detail::connect_local(directory_ + "/" + name_, SOCK_STREAM);
         }
         const std::string out = line + "\n";
         if (lines_ < 0 || send(lines_, out.data(), out.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(out.size())) {
@@ -307,6 +308,7 @@ private:
     }
 
     std::string directory_;
+    std::string name_;
     int timeout_ms_;
     int lines_ = -1;
     int beats_ = -1;

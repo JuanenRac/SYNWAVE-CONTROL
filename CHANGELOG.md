@@ -6,6 +6,10 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Host end of the CAN bus (`synwave-can-sim`, `docs/CAN_HOST.md`): nodes, `can.summary`, the permission of 200 ms, orders to a node, bus off and fan hours on `can.sock`. `synwave-supervisor-sim --can DIR` then needs it for `PA_READY` and `COOLING_OK`. Simulation only.
+- I2C rules (`docs/CARRIER_I2C.md`): one channel of the separator at a time, the two limits of the output level on a simulated attenuator (`--level-calibration FILE`) and the record of the oscillator every ten minutes. Simulation only; the figures are proposals.
+- Messages between two units and `synwave-pair-sim` (`docs/PAIR.md`): old, repeated and foreign beats are dropped and what is heard reaches the supervisor as the `peer` report. Local sockets only. Simulation only.
+- The state line of the simulated supervisor gives `local_only`, `attenuator_steps` and `reference_never_seen`.
 - Simulated link program `synwave-link-sim`: the simulated FPGA behind `link.sock` (orders and state, one client with the right to order, disarm when it goes) and `link-hb.sock` (heartbeat of 24 bytes, old or foreign ones dropped). Linux, simulation only.
 - Simulated supervisor against the FPGA (`--link DIR`): arming and activating need both ends, the less permissive state wins, a fault of the FPGA or a lost link latches, a mute is confirmed only when the FPGA reads muted and the level ceiling is sent again after every new session. Simulation only.
 - Simulated FPGA: model of arm, activate, disarm, latched faults and their clearing, off unless switched on; without it the device never arms.
@@ -14,6 +18,11 @@ All notable changes to this project are documented here.
 
 - Silence when the converter module is over 85 degrees or has no temperature reading, with release at 80 degrees (`dac_thermal.hpp`, console order `dac-temp` of the simulated supervisor). Simulation only; the figures are proposals.
 - The two temperatures of the converter module can be set from a private file, only downwards (cut 85 at most, release 5 degrees or more under it; anything else is refused and the factory figures stay): `--dac-limits FILE` of the simulated supervisor.
+
+### Changed
+
+- A unit that never had a reference may now be armed, with the alarm `REFERENCE_LOST`; `--require-first-reference` (off by default, meant for DAB in a single-frequency network) refuses it until a reference was seen once.
+- A new period without reference may be asked for when no more than `--renew-window-days` of it are left (7 by default, 0 only once used up), not only once it is used up.
 
 ## [0.0.5] - Resume offer, reserve unit and black box in the simulated supervisor
 
