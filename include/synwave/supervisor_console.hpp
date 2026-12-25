@@ -20,6 +20,7 @@
 #include "synwave/blackbox.hpp"
 #include "synwave/config_coordinator.hpp"
 #include "synwave/continuity.hpp"
+#include "synwave/dac_thermal.hpp"
 #include "synwave/decision_loop.hpp"
 #include "synwave/fan_service.hpp"
 #include "synwave/level_ceiling.hpp"
@@ -252,6 +253,18 @@ public:
         if (word == "state") {
             return describe();
         }
+        if (word == "dac-temp") {
+            std::uint32_t celsius = 0;
+            if (target == "unread") {
+                dac_celsius_.reset();
+            } else if (number(target, celsius)) {
+                dac_celsius_ = celsius;
+            } else {
+                return "refused: dac-temp CELSIUS, or dac-temp unread";
+            }
+            step(now_);
+            return describe();
+        }
         if (word == "supply") {
             std::string load;
             in >> load;
@@ -313,7 +326,7 @@ public:
             return started ? describe() : "refused: fan test " + std::string(fan_test_name(fans_.test()));
         }
         return "commands: arm, activate, stop, mute, recover, break NAME, restore NAME, config TEXT, state, "
-               "supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, "
+               "dac-temp CELSIUS, supply MV PERCENT, usb on|off, copy on|off, fan N RPM, fan-test, fan-reset N REASON, "
                "ceiling DBM [raise], continuity, local-only on|off, peer ON_AIR FAILED MUTED LOCAL_ONLY REVISION, "
                "blackbox-keep ID, blackbox-free ID, quit";
     }
@@ -581,8 +594,11 @@ private:
     }
 
     void read_bench() {
+        dac_thermal_.sample(dac_celsius_);
         for (std::size_t i = 0; i < kConditionCount; ++i) {
-            tx_.set(static_cast<Condition>(i), healthy_[i], now_);
+            const auto condition = static_cast<Condition>(i);
+            const bool cool = condition != Condition::DacReady || dac_thermal_.usable();
+            tx_.set(condition, healthy_[i] && cool, now_);
         }
     }
 
@@ -629,6 +645,8 @@ private:
     SimulatedShedSwitches switches_;
     std::optional<std::uint32_t> input_mv_ = 24000;
     std::optional<std::uint32_t> load_pct_ = 40;
+    std::optional<double> dac_celsius_ = 40.0;  // simulated sensor of the converter module
+    DacThermalGuard dac_thermal_;
     bool copying_ = false;
     ContinuityOptions continuity_;
     StandbyWatch peer_;

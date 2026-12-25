@@ -26,7 +26,8 @@ set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_contro
     test_holdover test_protection test_transmitter_state test_supervisor_arming test_node_registry
     test_decision_loop test_state_store test_config_coordinator
     test_fan_service test_load_shed test_level_ceiling
-    test_frame_codec test_sim_fpga_device test_continuity)
+    test_frame_codec test_sim_fpga_device test_continuity
+    test_dac_thermal)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
