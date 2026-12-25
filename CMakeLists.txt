@@ -27,10 +27,11 @@ set(SYNWAVE_CONTROL_TESTS test_control_config test_control_scenarios test_contro
     test_decision_loop test_state_store test_config_coordinator
     test_fan_service test_load_shed test_level_ceiling
     test_frame_codec test_sim_fpga_device test_continuity
-    test_dac_thermal)
+    test_dac_thermal test_fpga_link_supervisor)
 # The local socket of the supervisor exists only on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket)
+  list(APPEND SYNWAVE_CONTROL_TESTS test_supervisor_socket test_link_socket)
+  find_package(Threads REQUIRED)
 endif()
 foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
   add_executable(${name} tests/${name}.cpp)
@@ -39,6 +40,9 @@ foreach(name IN LISTS SYNWAVE_CONTROL_TESTS)
     SYNWAVE_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(test_link_socket PRIVATE Threads::Threads)
+endif()
 
 # The shared lists of SYNWAVE-CORE: the copy is the recorded one and no other header writes it again.
 add_test(NAME shared_lists COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
@@ -51,6 +55,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME supervisor_sim_starts_disarmed COMMAND sh -c
     "printf 'state\\nquit\\n' | $<TARGET_FILE:synwave-supervisor-sim> ${CMAKE_CURRENT_SOURCE_DIR}/tests/transmitter_limits_example.cfg")
   set_tests_properties(supervisor_sim_starts_disarmed PROPERTIES PASS_REGULAR_EXPRESSION "state=DISARMED_READY")
+  # The simulated link program: the simulated FPGA behind link.sock and link-hb.sock.
+  add_executable(synwave-link-sim tools/link_sim_main.cpp)
+  target_include_directories(synwave-link-sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  add_test(NAME sim_programs_over_their_sockets COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_programs.sh
+    $<TARGET_FILE:synwave-link-sim> $<TARGET_FILE:synwave-supervisor-sim> ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 endif()
 
 # The OCXO discipline and its telemetry, against the host twin. discipline_defaults.cfg is the shipped file (loop off).

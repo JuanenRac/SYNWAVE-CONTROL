@@ -10,6 +10,15 @@ The limits (time allowed for FM and for DAB, frequency error for each, time of g
 
 Past a limit the supervisor mutes and disarms, back to `DISARMED_READY` (`HOLDOVER_LIMIT`, alarm `CLOCK_HOLDOVER_LIMIT`). It is not a latched fault; transmitting again needs a new arming and activation. An FM transmission without reference then also needs `renew_by_order()`, which starts a new period.
 
+## In the simulated supervisor
+
+With `--reference-limits FILE` (off without it) the supervisor counts the time without reference of an FM transmitter,
+kept in two copies in the state directory; every start adds ten minutes for what may not have been saved, and damaged
+copies count as used up. While there is time left of a reference that was there, `REFERENCE_OK` stays true. A new period
+is given by the console order `holdover-renew` or by `{"v":1,"action":"holdover.renew","actor":"NAME","origin":"panel"}`
+on the supervisor socket (only with `--socket-arm`): only disarmed, only without a reference and only once the time is
+used up, and under "local only" only from the panel. It arms nothing.
+
 The record is written to a file and survives a restart. A record that is missing or unreadable counts as exhausted, so a new unit is initialised with `save_holdover(path, {})`.
 
 ## Resume after a mains cut

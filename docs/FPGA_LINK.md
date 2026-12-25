@@ -1,7 +1,8 @@
 # Link to the FPGA (simulation only)
 
-The boundary between the link program and the FPGA with its driver. Nothing here has run on hardware, no PCIe transport
-is used, and no device for the Linux driver or for the simulated RTL exists yet.
+The boundary between the link program and the FPGA with its driver, and between the link program and the supervisor.
+Nothing here has run on hardware, no PCIe transport is used, and no device for the Linux driver or for the simulated RTL
+exists yet.
 
 | File | What it is |
 |---|---|
@@ -16,7 +17,12 @@ is used, and no device for the Linux driver or for the simulated RTL exists yet.
   valid is answered with a refusal.
 - **Orders:** `HELLO`, `HEARTBEAT`, `GET_STATUS`, `ENGINE_DISARM` (taken without a session, whatever the boot or the
   sequence), `REGISTER_READ` (every address reads 0) and the level ceiling.
-- **Not modelled:** configuration, arming and activating are answered `NOT_READY`. This device never arms.
+- **Not modelled:** configuration is answered `NOT_READY`; a test or the simulated program says which generation is
+  loaded.
+- **Arming:** only after `enable_engine(true)`, off by default; without it arming, activating and clearing a fault are
+  answered `NOT_READY`. With it, arming needs a session, a loaded generation, a live heartbeat, the clock, the closed
+  loop, a level ceiling and no latched fault. A lost heartbeat, clock, link or loop, or a new session, while armed or on
+  air latches. A latched fault is cleared only by an order that names it. Nothing is emitted.
 - **Heartbeat:** only a value that advances renews the watchdog.
 - **Channels:** off, fill, ready, run, empty and fault; late blocks and blocks of another generation are counted and not
   played; a fault leaves only with a flush. A played block is only recorded.
@@ -26,3 +32,47 @@ is used, and no device for the Linux driver or for the simulated RTL exists yet.
   starts anything again by itself.
 
 Sizes and times come from a private file; `tests/sim_fpga_example.cfg` holds invented values.
+
+## Between the supervisor and the link program
+
+`synwave-link-sim SIM_PROFILE DIR [--enable-engine] [--loaded-generation N] [--orders-uid N]` serves two sockets in `DIR`
+(Linux). `synwave-supervisor-sim ... --link DIR` uses them. This contract is a proposal.
+
+**`link.sock`**: one flat JSON object per line, 4096 bytes at most. Every request has `"v":1`, `type` and `id`; the
+answer repeats them and adds `result`, which is `OK`, a result name of the frame, or `NO_REPLY`, `FORBIDDEN`,
+`BAD_REQUEST`, `NOT_IMPLEMENTED`.
+
+| `type` | Members of the request | Members of the answer |
+|---|---|---|
+| `link.state` | | `boot_id`, `dropped_beats`, `state`, `rf_on`, `fault_bits`, `inhibit_reason`, `muted`, `clock_ok`, `generation` |
+| `session.open` | `host_session_id` | `watchdog_ms`, `fault_bits` |
+| `engine.arm` | `txn`, `generation`, `validity_ms` | `arm_id`, `causes` |
+| `tx.activate` | `txn`, `arm_id` | `causes` |
+| `engine.disarm` | | always taken |
+| `level_ceiling.set` | `txn`, `gain` (Q0.32) | `stored` |
+| `fault.clear` | `txn`, `fault_bits`, `last_event` | `fault_bits` |
+
+Orders are taken from one connection only, the first of the user the program is told (by default its own) that opens a
+session; any other connection
+reads `link.state` and may disarm. When the connection that gives the orders closes, everything is disarmed. The state is
+asked for, not pushed, and the FPGA is read on each request.
+
+**`link-hb.sock`**: a sequenced packet socket with a message of 24 bytes: `SWHB`, the counter (never 0), the monotonic
+time it was sent in nanoseconds and the boot of the FPGA. One that is 30 ms old or names another boot is dropped. The
+link program never makes or repeats a beat.
+
+## What the supervisor does with it
+
+- The heartbeat is given only by a turn that came in time, every 15 ms or more.
+- `FPGA_READY`, `CLOCKS_VALID`, `WATCHDOG_OK` and `RF_PATH_VALID` also need the state just read; without it they are
+  false, so armed or on air it latches.
+- Arming and activating need both ends. A refusal of the FPGA takes back the arming. The less permissive state wins: an
+  FPGA that disarmed mutes the supervisor, and one armed without an order is disarmed.
+- A fault latched by the FPGA latches the supervisor. `recover` clears it at the FPGA first.
+- A mute is confirmed only when the FPGA reads muted.
+- The ceiling of the output level is sent to the FPGA again after every new session.
+
+Not there yet: configuration, levels on air, the converter module, the power requests and the loading of the FPGA over
+this socket; the signal engines (`link-signal.sock`). The simulated supervisor runs on one thread: a slow client of its own
+socket can hold the heartbeat long enough for the FPGA to latch, which is silent but not wanted; the program of the unit
+needs a thread for the decision alone.

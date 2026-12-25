@@ -6,6 +6,12 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Simulated link program `synwave-link-sim`: the simulated FPGA behind `link.sock` (orders and state, one client with the right to order, disarm when it goes) and `link-hb.sock` (heartbeat of 24 bytes, old or foreign ones dropped). Linux, simulation only.
+- Simulated supervisor against the FPGA (`--link DIR`): arming and activating need both ends, the less permissive state wins, a fault of the FPGA or a lost link latches, a mute is confirmed only when the FPGA reads muted and the level ceiling is sent again after every new session. Simulation only.
+- Simulated FPGA: model of arm, activate, disarm, latched faults and their clearing, off unless switched on; without it the device never arms.
+- Simulated supervisor: time without reference of an FM transmitter (`--reference-limits FILE`) and its renewal by order (`holdover.renew`, console `holdover-renew`), only disarmed and only once used up.
+- Simulated supervisor: `hmi.power_cycle` cuts the power of the screen and front LEDs for two seconds, three times per run at most and not during a copy; only for the user given with `--hmi-uid`.
+
 - Silence when the converter module is over 85 degrees or has no temperature reading, with release at 80 degrees (`dac_thermal.hpp`, console order `dac-temp` of the simulated supervisor). Simulation only; the figures are proposals.
 - The two temperatures of the converter module can be set from a private file, only downwards (cut 85 at most, release 5 degrees or more under it; anything else is refused and the factory figures stay): `--dac-limits FILE` of the simulated supervisor.
 

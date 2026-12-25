@@ -6,8 +6,9 @@
 // SIMULATED FPGA and driver, on a host: mailbox, session, heartbeat, channels, time and faults on request. It emits
 // nothing: the blocks it "plays" are only recorded. It proves no timing and no hardware. Sizes and times come from a
 // private file kept outside the repository; tests/sim_fpga_example.cfg holds invented values. Of the orders it models
-// HELLO, HEARTBEAT, GET_STATUS, ENGINE_DISARM, REGISTER_READ and the level ceiling. Configuration, arming and
-// activating are answered NOT_READY: this device never arms. docs/FPGA_LINK.md.
+// HELLO, HEARTBEAT, GET_STATUS, ENGINE_DISARM, REGISTER_READ and the level ceiling. Configuration is answered
+// NOT_READY. Arming, activating and clearing a fault are modelled only after enable_engine(true), off by default: without
+// it they are answered NOT_READY too and this device never arms. Even then nothing is emitted. docs/FPGA_LINK.md.
 #pragma once
 
 #include <algorithm>
@@ -22,6 +23,13 @@
 #include "synwave/shared.hpp"
 
 namespace synwave::control {
+
+// The cause bits of the latch of the simulated FPGA and those of its INHIBIT_REASON (both proposed, docs/REGISTER_MAP.md
+// of SYNWAVE-FPGA).
+inline constexpr std::uint32_t kFpgaFaultHeartbeat = 1u << 1, kFpgaFaultClock = 1u << 2, kFpgaFaultInterlock = 1u << 3,
+                               kFpgaFaultLink = 1u << 5, kFpgaFaultNewSession = 1u << 11;
+inline constexpr std::uint32_t kInhibitNotArmed = 1u << 0, kInhibitHeartbeat = 1u << 1, kInhibitClock = 1u << 2,
+                               kInhibitInterlock = 1u << 3, kInhibitLatched = 1u << 6, kInhibitNoCeiling = 1u << 11;
 
 struct SimProfile {
     bool loaded = false;
@@ -118,6 +126,41 @@ public:
     }
 
     bool heartbeat_alive() const { return beating_ && now_ms_ - beat_at_ms_ < profile_.watchdog_ms; }
+
+    // The model of arm and activate. Off unless a test or a simulated program switches it on; switching it off disarms.
+    void enable_engine(bool enabled) {
+        engine_ = enabled;
+        if (!enabled) {
+            disarm_engine();
+        }
+    }
+    shared::CanonicalState engine_state() const {
+        if (fault_bits_ != 0) {
+            return shared::CanonicalState::FaultLatched;
+        }
+        return state_;
+    }
+    bool on_air() const { return engine_state() == shared::CanonicalState::TxActive; }
+    std::uint32_t fault_bits() const { return fault_bits_; }
+    // The safety loop of the simulated unit; opening it while armed or on air latches.
+    void set_interlock(bool closed) {
+        interlock_ = closed;
+        if (!closed) {
+            latch_if_armed(kFpgaFaultInterlock);
+        }
+    }
+    std::uint32_t inhibit_reason() const {
+        std::uint32_t bits = 0;
+        bits |= engine_state() == shared::CanonicalState::TxActive || state_ == shared::CanonicalState::ArmedMuted
+                    ? 0
+                    : kInhibitNotArmed;
+        bits |= heartbeat_alive() ? 0 : kInhibitHeartbeat;
+        bits |= clock_lost_ ? kInhibitClock : 0;
+        bits |= interlock_ ? 0 : kInhibitInterlock;
+        bits |= fault_bits_ != 0 ? kInhibitLatched : 0;
+        bits |= ceiling_.ceiling() == 0 ? kInhibitNoCeiling : 0;
+        return bits;
+    }
 
     LinkStatus open_channel(const ChannelConfig& config) override {
         if (link_down_) {
@@ -230,6 +273,12 @@ public:
     void advance(std::uint64_t ms, std::int32_t ppm = 0) {
         for (std::uint64_t i = 0; i < ms; ++i) {
             ++now_ms_;
+            if (!heartbeat_alive()) {
+                latch_if_armed(kFpgaFaultHeartbeat);
+            }
+            if (state_ == shared::CanonicalState::ArmedMuted && now_ms_ - armed_at_ms_ >= validity_ms_) {
+                disarm_engine();
+            }
             if (clock_lost_) {
                 continue;
             }
@@ -244,6 +293,7 @@ public:
 
     // A committed configuration: the channels are emptied and only blocks of this generation are played.
     void set_generation(std::uint32_t generation) {
+        disarm_engine();
         generation_ = generation;
         for (Channel& channel : channels_) {
             channel.status.cnt_generation += static_cast<std::uint32_t>(channel.blocks.size());
@@ -267,6 +317,7 @@ public:
                 turn_off(channel);
             }
             reply_.clear();
+            latch_if_armed(kFpgaFaultLink);
             beating_ = false;
             events_.push_back({FpgaEventKind::LinkDown, 0});
         }
@@ -274,6 +325,7 @@ public:
     }
 
     void lose_clock() {
+        latch_if_armed(kFpgaFaultClock);
         clock_lost_ = true;
         for (Channel& channel : channels_) {
             turn_off(channel);
@@ -313,6 +365,136 @@ private:
         bool draining = false;
         bool ended = false;  // the last block played closed its series
     };
+
+    void disarm_engine() {
+        state_ = shared::CanonicalState::DisarmedReady;
+        arm_id_ = 0;
+    }
+
+    void latch_if_armed(std::uint32_t cause) {
+        if (state_ != shared::CanonicalState::DisarmedReady) {
+            fault_bits_ |= cause;
+            disarm_engine();
+        }
+    }
+
+    // The same order again answers the same; the same number for another order is a conflict.
+    bool repeated_order(const Frame& request) {
+        if (request.transaction_id != last_transaction_) {
+            return false;
+        }
+        if (request.type == last_type_ && request.payload == last_request_) {
+            ++repeated_;
+            answer(request, static_cast<frame::Message>(last_reply_type_), last_reply_);
+        } else {
+            refuse(request, frame::Result::TxnConflict);
+        }
+        return true;
+    }
+
+    void answer_order(const Frame& request, frame::Message type, std::vector<std::uint8_t> payload) {
+        last_transaction_ = request.transaction_id;
+        last_type_ = request.type;
+        last_request_ = request.payload;
+        last_reply_type_ = static_cast<std::uint16_t>(type);
+        last_reply_ = payload;
+        answer(request, type, std::move(payload));
+    }
+
+    // What keeps an arming or an activation from being taken, as bits of INHIBIT_REASON without "not armed".
+    std::uint32_t arm_causes() const { return inhibit_reason() & ~kInhibitNotArmed; }
+
+    static frame::Result cause_result(std::uint32_t causes) {
+        using frame::Result;
+        if (causes == 0) {
+            return Result::Ok;
+        }
+        if ((causes & kInhibitLatched) != 0) {
+            return Result::FaultLatched;
+        }
+        if ((causes & kInhibitInterlock) != 0) {
+            return Result::InterlockActive;
+        }
+        return (causes & kInhibitClock) != 0 ? Result::ClockUnlocked : Result::NotReady;
+    }
+
+    void engine_order(const Frame& request) {
+        using frame::Message;
+        using frame::Result;
+        using shared::CanonicalState;
+        const auto type = static_cast<Message>(request.type);
+        if (request.transaction_id == 0) {
+            refuse(request, Result::OutOfRange);
+            return;
+        }
+        if (repeated_order(request)) {
+            return;
+        }
+        if (type == Message::FaultClearRequest) {
+            const auto seen = static_cast<std::uint32_t>(get_le(request.payload, 0, 4));
+            Result result = Result::Ok;
+            if (fault_bits_ == 0) {
+                result = Result::BadState;
+            } else if ((fault_bits_ & ~seen) != 0) {
+                result = Result::StaleContext;  // nobody clears what has not been seen
+            } else if (!interlock_ || clock_lost_) {
+                result = Result::FaultLatched;
+            } else {
+                fault_bits_ = 0;
+                disarm_engine();
+            }
+            auto payload = prefix(request, result, 28);
+            put_le(payload, 20, fault_bits_, 4);
+            put_le(payload, 24, static_cast<std::uint32_t>(engine_state()), 4);
+            answer_order(request, Message::FaultClearReply, std::move(payload));
+            return;
+        }
+        // After a jump of the sequence the host has to read the state before it arms or activates.
+        if (gap_) {
+            refuse(request, Result::BadState, 1);
+            return;
+        }
+        if (type == Message::EngineArmRequest) {
+            const auto validity = static_cast<std::uint32_t>(get_le(request.payload, 0, 4));
+            std::uint32_t causes = arm_causes();
+            Result result = cause_result(causes);
+            if (result == Result::Ok) {
+                if (validity == 0 || get_le(request.payload, 4, 4) != 0) {
+                    result = Result::OutOfRange;
+                } else if (generation_ == 0) {
+                    result = Result::NotReady;  // no configuration has been committed
+                } else if (request.generation != generation_) {
+                    result = Result::StaleContext;
+                } else if (state_ != CanonicalState::DisarmedReady) {
+                    result = Result::BadState;
+                } else {
+                    state_ = CanonicalState::ArmedMuted;
+                    arm_id_ = request.transaction_id;
+                    armed_at_ms_ = now_ms_;
+                    validity_ms_ = validity;
+                }
+            }
+            auto payload = prefix(request, result, 28);
+            put_le(payload, 20, result == Result::Ok ? arm_id_ : 0, 4);
+            put_le(payload, 24, causes, 4);
+            answer_order(request, Message::EngineArmReply, std::move(payload));
+            return;
+        }
+        const auto id = static_cast<std::uint32_t>(get_le(request.payload, 0, 4));
+        const std::uint32_t causes = arm_causes();
+        Result result = cause_result(causes);
+        if (result == Result::Ok) {
+            if (state_ != CanonicalState::ArmedMuted || id == 0 || id != arm_id_) {
+                result = Result::BadState;
+            } else {
+                state_ = CanonicalState::TxActive;
+                arm_id_ = 0;
+            }
+        }
+        auto payload = prefix(request, result, 24);
+        put_le(payload, 20, causes, 4);
+        answer_order(request, Message::TxActivateReply, std::move(payload));
+    }
 
     bool exists(unsigned number) const {
         return number < profile_.channels && (number < profile_.fm_channels || number >= profile_.dab_first);
@@ -476,6 +658,7 @@ private:
         }
         // Disarming waits for no session, boot or sequence, and does not move the sequence.
         if (type == Message::EngineDisarm) {
+            disarm_engine();
             answer(request, Message::EngineDisarmAck, prefix(request, Result::Ok, 20));
             return;
         }
@@ -504,8 +687,12 @@ private:
         if (type == Message::GetStatus) {
             gap_ = false;
             auto payload = prefix(request, Result::Ok, 56);
-            put_le(payload, 20, static_cast<std::uint32_t>(shared::CanonicalState::DisarmedReady), 4);
-            put_le(payload, 36, 1, 4);  // the mute reads back
+            put_le(payload, 20, static_cast<std::uint32_t>(engine_state()), 4);
+            put_le(payload, 24, on_air() ? 1u : 0u, 4);
+            put_le(payload, 28, fault_bits_, 4);
+            put_le(payload, 32, inhibit_reason(), 4);
+            put_le(payload, 36, on_air() ? 0u : 1u, 4);  // the mute reads back
+            put_le(payload, 40, clock_lost_ ? 0u : 1u, 4);
             put_le(payload, 52, static_cast<std::uint32_t>(now_ms_ / 1000), 4);
             answer(request, Message::StatusReply, std::move(payload));
         } else if (type == Message::RegisterRead) {
@@ -516,10 +703,14 @@ private:
         } else if (type == Message::LevelCeilingSetRequest) {
             CeilingRequest order{};
             std::copy(request.payload.begin(), request.payload.end(), order.begin());
-            const CeilingReply reply = ceiling_.set(order, request.sequence, true, true);
+            const CeilingReply reply =
+                ceiling_.set(order, request.sequence, state_ == shared::CanonicalState::DisarmedReady, !on_air());
             std::vector<std::uint8_t> payload(reply.begin(), reply.end());
             put_le(payload, 12, generation_, 4);
             answer(request, Message::LevelCeilingSetReply, std::move(payload));
+        } else if (engine_ && (type == Message::EngineArmRequest || type == Message::TxActivateRequest ||
+                               type == Message::FaultClearRequest)) {
+            engine_order(request);
         } else {
             refuse(request, Result::NotReady, gap_ ? 1 : 0);
         }
@@ -532,6 +723,8 @@ private:
             return;
         }
         if (session != session_) {
+            latch_if_armed(kFpgaFaultNewSession);
+            last_transaction_ = 0;
             session_ = session;
             beating_ = false;
             gap_ = false;
@@ -540,6 +733,7 @@ private:
         auto payload = prefix(request, frame::Result::Ok, 48);
         put_le(payload, 36, frame::kMaxPayloadBytes, 4);
         put_le(payload, 40, profile_.watchdog_ms, 4);
+        put_le(payload, 44, fault_bits_, 4);
         answer(request, frame::Message::HelloAck, std::move(payload));
     }
 
@@ -553,6 +747,12 @@ private:
     std::uint64_t session_ = 0, now_ = 0, fraction_ = 0, now_ms_ = 0, beat_at_ms_ = 0;
     std::uint32_t beat_ = 0, sent_ = 0, last_sequence_ = 0, generation_ = 0, epoch_ = 0, dropped_ = 0, repeated_ = 0;
     bool beating_ = false, gap_ = false, link_down_ = false, clock_lost_ = false, mailbox_blocked_ = false;
+    bool engine_ = false, interlock_ = true;
+    shared::CanonicalState state_ = shared::CanonicalState::DisarmedReady;
+    std::uint32_t fault_bits_ = 0, arm_id_ = 0, last_transaction_ = 0, validity_ms_ = 0;
+    std::uint16_t last_type_ = 0, last_reply_type_ = 0;
+    std::uint64_t armed_at_ms_ = 0;
+    std::vector<std::uint8_t> last_request_, last_reply_;
 };
 
 }  // namespace synwave::control

@@ -78,9 +78,13 @@ public:
 
     bool listening() const { return fd_ >= 0; }
 
+    // The user of the screen service. Without it nobody may order a power cycle of the screen.
+    void set_hmi_uid(uid_t uid) { hmi_uid_ = uid; }
+
     // Waits up to `wait_ms` for a connection and answers it. True when a connection was handled.
     bool serve_once(int wait_ms, const MuteOrder& mute, const StateQuery& state = {}, const AirOrders& air = {},
-                    const CeilingOrder& ceiling = {}, const ContinuityOrders& continuity = {}) {
+                    const CeilingOrder& ceiling = {}, const ContinuityOrders& continuity = {},
+                    const ExtraOrders& extra = {}) {
         if (fd_ < 0) {
             return false;
         }
@@ -92,7 +96,15 @@ public:
         if (client < 0) {
             return false;
         }
-        const std::string answer = answer_supervisor_line(read_line(client), mute, state, air, ceiling, continuity);
+        ExtraOrders allowed = extra;
+        // The screen may only be power cycled by the user its service runs as.
+        ucred peer{};
+        socklen_t size = sizeof peer;
+        if (!hmi_uid_ || getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0 || peer.uid != *hmi_uid_) {
+            allowed.power_cycle = {};
+        }
+        const std::string answer =
+            answer_supervisor_line(read_line(client), mute, state, air, ceiling, continuity, allowed);
         // A client that left does not undo the mute.
         static_cast<void>(send(client, answer.data(), answer.size(), MSG_NOSIGNAL | MSG_DONTWAIT));
         ::close(client);
@@ -167,6 +179,7 @@ private:
     }
 
     int fd_ = -1;
+    std::optional<uid_t> hmi_uid_;
     std::string path_;
     dev_t device_ = 0;
     ino_t inode_ = 0;
