@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.7] - Installable package for the compute module
+
 - Package build (started by hand) with the simulated supervisor for ARM64 and its example limits, to be signed and installed by the install command of SYNWAVE-OS.
 
 - README files and architecture page (eight languages) brought up to date with what is merged.
