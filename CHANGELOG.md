@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Project manifest: maturity `functional`, shown by the README files and the banner. Tried with automated tests and simulation, not on real hardware.
 - Shared lists synced with SYNWAVE-CORE: the administrator has the permission `programme` from the factory.
 
 ## [0.0.7] - Installable package for the compute module
