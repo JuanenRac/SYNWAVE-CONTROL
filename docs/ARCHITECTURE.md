@@ -20,4 +20,6 @@ A device interface and a simulated FPGA link that starts muted, can be muted on 
 
 The simulated supervisor can also offer to resume after a mains cut (off unless switched on), watch a reserve unit over the network and keep a black box of the last minute before a latched fault. None of this arms or gives the RF.
 
+Simulated too, on a computer only: the host end of the CAN bus, the I2C rules of the carrier board, messages between two units and a link program with which the supervisor runs against the simulated FPGA. The supervisor silences the unit when the converter module is too hot or cannot be read. A unit that never had a time reference may be armed, with an alarm; an option that is off by default refuses it.
+
 ![Architecture](../images/architecture.svg)

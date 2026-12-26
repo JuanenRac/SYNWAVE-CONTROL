@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 26 (`ctest`) |
+| Tests | 34 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -74,6 +74,8 @@ Von den Host-Tests abgedeckte Szenarien: Start, Scharfschalten und Aktivierung, 
 Eine Geräteschnittstelle und eine simulierte FPGA-Verbindung, die stumm startet, auf Anforderung stummgeschaltet werden kann, bei Reset oder fehlendem Lebenszeichen wieder verstummt und meldet, ob ihr Lebenszeichen aktiv ist. Ein Host-Zwilling des Senders (drei Leistungsstufen mit Latenz, Lebenszeichen, Verriegelung, Temperatursensor und einspeisbaren Fehlern) mit einem Überwacher, der ihn in konfigurierter Reihenfolge startet, stummschaltet und stoppt. Eine streng gelesene Konfigurationsdatei (unbekannte Schlüssel und widersprüchliche Grenzwerte werden abgelehnt) und deterministische Szenarien mit festem Seed. Nur Simulation, mit Tests. Der Überwacher hebt die HF-Stummschaltung nie von selbst auf. Er nimmt einen Stummschaltbefehl an, auch über einen lokalen Linux-Socket, der nur bei entsprechender Konfiguration existiert und den ein simuliertes Supervisor-Programm bedient, und er hat eine langsame Nachführung des Referenzoszillators, die standardmäßig aus ist und sich erst einschalten lässt, wenn ihre Werte festgelegt sind. In derselben Simulation gibt es Schutzfunktionen für den Leistungsverstärker, seine Versorgung und die HF-Messung, eine durch drei Messwerte bestätigte Stummschaltung, die Regel der externen Referenz mit Freilauf, eine standardmäßig abgeschaltete Wiederanlaufprüfung und eine rein lesende Prüfung der Steuerregister. Ohne Schutz oder Grenzwerte startet der Supervisor keine Leistungsstufe. Ein simulierter Supervisor hat die Senderzustände, mit Scharfschalten und Aktivieren als zwei getrennten Befehlen; auch er läuft nur in Simulation. Dazu kommt ein simuliertes Verzeichnis der Knoten des Geräts, ohne Weg zur HF.
 
 Der simulierte Supervisor kann außerdem nach einem Netzausfall das Wiederanlaufen anbieten (aus, solange nicht eingeschaltet), ein Reservegerät über das Netzwerk überwachen und in einer Blackbox die letzte Minute vor einem verriegelten Fehler festhalten. Nichts davon schaltet scharf oder gibt HF frei.
+
+Ebenfalls nur auf einem Rechner simuliert: die Host-Seite des CAN-Busses, die I2C-Regeln der Trägerplatine, Meldungen zwischen zwei Geräten und ein Verbindungsprogramm, mit dem der Supervisor gegen den simulierten FPGA läuft. Der Supervisor schaltet das Gerät stumm, wenn das Wandlermodul zu heiß ist oder nicht gelesen werden kann. Ein Gerät, das nie eine Zeitreferenz hatte, darf mit einem Alarm scharfgeschaltet werden; eine ab Werk ausgeschaltete Option verweigert das.
 
 ## 📊 Projektstatus
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 26 (`ctest`) |
+| Pruebas | 34 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -74,6 +74,8 @@ Escenarios cubiertos por las pruebas en el equipo anfitrión: arranque, armado y
 Una interfaz de dispositivo y un enlace FPGA simulado que arranca silenciado, puede silenciarse a petición, vuelve a silenciarse al reiniciar o perder el latido e informa de si su latido está vivo. Un gemelo en el anfitrión del transmisor (tres etapas de potencia con latencia, latido, enclavamiento, sensor de temperatura y fallos inyectables) con un supervisor que lo arranca, lo silencia y lo detiene en un orden configurado. Un fichero de configuración de lectura estricta (rechaza claves desconocidas y límites incoherentes) y escenarios deterministas con semilla fija. Solo simulación, con pruebas. El supervisor nunca reactiva la RF por sí solo. Admite una orden de silencio, también por un socket local de Linux que solo existe si se configura y que atiende un programa supervisor simulado, y tiene un disciplinado lento del oscilador de referencia, apagado por defecto, que no puede activarse hasta elegir sus valores. En la misma simulación tiene protecciones del amplificador de potencia, de su alimentación y de la medida de RF, un silencio confirmado por tres lecturas, la regla de la referencia externa y su mantenimiento, una comprobación de reanudación apagada por defecto y una comprobación de solo lectura de los registros de control. Un supervisor sin protecciones o sin límites no arranca ninguna etapa de potencia. Un supervisor simulado tiene los estados del transmisor, con armar y activar como dos órdenes separadas; también funciona solo en simulación. Tiene además un registro simulado de los nodos del equipo, sin ningún camino hacia la RF.
 
 El supervisor simulado puede además ofrecer reanudar tras un corte de red (apagado salvo que se active), vigilar un equipo de reserva por la red y guardar una caja negra del último minuto antes de un fallo enclavado. Nada de esto arma ni da RF.
+
+También se simulan, solo en un ordenador: el extremo anfitrión del bus CAN, las reglas I2C de la placa portadora, los mensajes entre dos equipos y un programa de enlace con el que el supervisor funciona contra la FPGA simulada. El supervisor silencia el equipo cuando el módulo conversor está demasiado caliente o no se puede leer. Un equipo que nunca tuvo referencia de tiempo se puede armar, con una alarma; una opción apagada de fábrica lo impide.
 
 ## 📊 Estado del proyecto
 
