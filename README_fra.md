@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20 |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 26 (`ctest`) |
+| Tests | 34 (`ctest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -74,6 +74,8 @@ Scénarios couverts par les tests sur machine hôte : démarrage, armement et ac
 Une interface de périphérique et une liaison FPGA simulée qui démarre coupée, peut être coupée sur demande, se recoupe à la réinitialisation ou à la perte du signal de vie et indique si ce signal est actif. Un jumeau hôte de l'émetteur (trois étages de puissance avec latence, signal de vie, verrouillage, capteur de température et défauts injectables) avec un superviseur qui le démarre, le coupe et l'arrête dans un ordre configuré. Un fichier de configuration lu strictement (clés inconnues et limites incohérentes refusées) et des scénarios déterministes à graine fixe. Simulation seulement, avec des tests. Le superviseur ne rétablit jamais la RF de lui-même. Il accepte un ordre de coupure, aussi par une socket locale Linux qui n'existe que si elle est configurée et que sert un programme superviseur simulé, et il possède un asservissement lent de l'oscillateur de référence, désactivé par défaut, qui ne peut être activé tant que ses valeurs ne sont pas choisies. Dans la même simulation figurent des protections de l'amplificateur de puissance, de son alimentation et de la mesure RF, une coupure confirmée par trois lectures, la règle de la référence externe avec maintien, un contrôle de reprise désactivé par défaut et une vérification en lecture seule des registres de commande. Sans protections ni limites, le superviseur ne démarre aucun étage de puissance. Un superviseur simulé possède les états de l'émetteur, avec l'armement et l'activation comme deux ordres distincts ; lui aussi fonctionne seulement en simulation. Il comporte aussi un registre simulé des nœuds de l'unité, sans aucun chemin vers la RF.
 
 Le superviseur simulé peut aussi proposer de reprendre après une coupure secteur (désactivé sauf activation), surveiller un appareil de réserve par le réseau et garder une boîte noire de la dernière minute avant un défaut verrouillé. Rien de cela n'arme ni ne donne la RF.
+
+Sont aussi simulés, sur ordinateur seulement : le côté hôte du bus CAN, les règles I2C de la carte porteuse, les messages entre deux équipements et un programme de liaison avec lequel le superviseur fonctionne contre le FPGA simulé. Le superviseur coupe l'équipement quand le module convertisseur est trop chaud ou illisible. Un équipement qui n'a jamais eu de référence de temps peut être armé, avec une alarme ; une option désactivée d'origine le refuse.
 
 ## 📊 État du projet
 

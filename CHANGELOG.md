@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README files and architecture page (eight languages) brought up to date with what is merged.
+
 ## [0.0.6] - CAN host, carrier rules, unit pair and arming without a first reference
 
 ### Added
