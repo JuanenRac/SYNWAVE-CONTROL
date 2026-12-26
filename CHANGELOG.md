@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Package build (started by hand) with the simulated supervisor for ARM64 and its example limits, to be signed and installed by the install command of SYNWAVE-OS.
+
 - README files and architecture page (eight languages) brought up to date with what is merged.
 
 ## [0.0.6] - CAN host, carrier rules, unit pair and arming without a first reference
