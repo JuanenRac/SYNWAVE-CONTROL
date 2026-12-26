@@ -445,8 +445,9 @@ enum class Permission : std::size_t {
     Arm,
     Transmit,
     LevelCeiling,
+    Factory,
 };
-inline constexpr std::size_t kPermissionCount = 12;
+inline constexpr std::size_t kPermissionCount = 13;
 inline constexpr const char* kPermissionNames[kPermissionCount] = {
     "read",
     "acknowledge",
@@ -460,6 +461,7 @@ inline constexpr const char* kPermissionNames[kPermissionCount] = {
     "arm",
     "transmit",
     "level_ceiling",
+    "factory",
 };
 constexpr const char* name(Permission value) {
     const auto index = static_cast<std::size_t>(value);
